@@ -1,7 +1,10 @@
 # Names
 
-Names are the human labels for mns addresses. Each name is two words joined by
-a dash, e.g. `mafojefo-logivada`.
+Names are the human labels for mns addresses. This page covers **two-word
+names**, the names registered on the MNS blockchain: each is two words joined
+by a dash, e.g. `mafojefo-logivada`. Three-word names generated locally by
+`mns-namegen` use 72-bit trio avatars — see
+[trio-avatars.md](./trio-avatars.md).
 
 ## What a name looks like
 
@@ -78,7 +81,9 @@ and say exactly when the first lookalike could exist. For `mafojefo-logivada`:
 A 1-character lookalike is expected only after ~2.2 trillion registrations —
 more than the 1-trillion cap ever allows — so in practice your name never has
 one. Even at the full cap, only ~36% of names sit within one character of another.
-(Avatars have the same anti-phishing story — see [avatars.md](./avatars.md).)
+Pair avatars add a similar visual check for two-word names — see
+[avatars.md](./avatars.md). For three-word names, see
+[trio-avatars.md](./trio-avatars.md).
 
 ## How an ordinal becomes a name
 

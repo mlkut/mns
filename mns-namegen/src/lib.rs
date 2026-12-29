@@ -5,12 +5,19 @@
 //! digest as three MNS words. Two-word aliases are not handled here; they
 //! remain on the existing rate-limited MNS blockchain path.
 
+pub mod avatar;
+
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use mns::{PREFIX_EXTRA_VOWEL, PREFIXES, SUFFIX_EXTRA_VOWEL, SUFFIXES};
+
+pub use avatar::{
+    AvatarError, name_value, render_avatar_svg, render_avatar_svg_with_color,
+    render_avatar_terminal,
+};
 
 const NONCES_PER_SEED: u64 = 463;
 const WORD_COUNT: u8 = 3;

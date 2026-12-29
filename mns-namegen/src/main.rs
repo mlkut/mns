@@ -1,35 +1,83 @@
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
 
-use mns_namegen::{GenerateProgress, generate_name, generate_name_with_progress};
+use mns_namegen::{
+    AvatarError, GenerateProgress, generate_name, generate_name_with_progress,
+    render_avatar_terminal,
+};
 
 const USAGE: &str = "\
-Usage: mns-namegen [TEXT]
+Usage: mns-namegen [OPTIONS] [TEXT]
 
-Generate a 3-word MNS name from TEXT, or from standard input when TEXT is
-omitted. The input is hashed with BLAKE3 before mining.
+Generate a three-word MNS name from TEXT, or read TEXT from standard input
+when no TEXT is given. The input is hashed with BLAKE3 before mining.
+
+When stdout is a terminal, the name is shown beside its terminal avatar.
+When stdout is redirected it receives the plain one-line name; pass --avatar
+to also render the avatar card to stderr.
+
+Options:
+  -a, --avatar   render the name's avatar in the terminal
+  -h, --help     show this help
+  --             treat the following argument as TEXT
 
 Examples:
   mns-namegen \"hello\"
   printf 'hello' | mns-namegen
+  mns-namegen --avatar \"hello\"
 ";
 
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 const BAR_WIDTH: usize = 20;
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let input = match args.next() {
-        Some(arg) if arg == "-h" || arg == "--help" => {
-            print!("{USAGE}");
-            return;
+    let mut show_avatar = false;
+    let mut show_help = false;
+    let mut positional_only = false;
+    let mut positionals: Vec<OsString> = Vec::new();
+
+    for arg in std::env::args_os().skip(1) {
+        if !positional_only {
+            match arg.to_str() {
+                Some("-h" | "--help") => {
+                    show_help = true;
+                    continue;
+                }
+                Some("-a" | "--avatar") => {
+                    show_avatar = true;
+                    continue;
+                }
+                Some("--") => {
+                    positional_only = true;
+                    continue;
+                }
+                Some(option) if option.starts_with('-') && option != "-" => {
+                    eprintln!("error: unknown option: {option}\n\n{USAGE}");
+                    std::process::exit(2);
+                }
+                _ => {}
+            }
         }
-        Some(arg) => {
-            if args.next().is_some() {
-                eprintln!("error: expected at most one argument\n\n{USAGE}");
+        positionals.push(arg);
+    }
+
+    if show_help {
+        print!("{USAGE}");
+        return;
+    }
+    if positionals.len() > 1 {
+        eprintln!("error: expected at most one argument\n\n{USAGE}");
+        std::process::exit(2);
+    }
+
+    let input = match positionals.pop() {
+        Some(arg) => match arg.into_string() {
+            Ok(text) => text.into_bytes(),
+            Err(_) => {
+                eprintln!("error: input text must be valid UTF-8");
                 std::process::exit(2);
             }
-            arg.into_bytes()
-        }
+        },
         None if io::stdin().is_terminal() => {
             eprintln!("error: no input text provided\n\n{USAGE}");
             std::process::exit(2);
@@ -45,8 +93,9 @@ fn main() {
     };
 
     let interactive = io::stderr().is_terminal();
+    let show_avatar = show_avatar || interactive;
     if interactive {
-        eprintln!("Searching for a 3-word name (expected ~1,048,576 HashWX calls)...");
+        eprintln!("Searching for a three-word name (expected ~1,048,576 HashWX calls)...");
     }
 
     let result = if interactive {
@@ -62,12 +111,56 @@ fn main() {
     };
 
     match result {
-        Ok(name) => println!("{name}"),
+        Ok(name) => {
+            if show_avatar && io::stdout().is_terminal() {
+                match render_terminal_card(&name) {
+                    Ok(card) => println!("\n{card}\n"),
+                    Err(error) => {
+                        println!("{name}");
+                        eprintln!("warning: could not render avatar: {error}");
+                    }
+                }
+            } else {
+                println!("{name}");
+                let _ = io::stdout().flush();
+                if show_avatar {
+                    match render_terminal_card(&name) {
+                        Ok(card) => eprintln!("\n{card}\n"),
+                        Err(error) => eprintln!("warning: could not render avatar: {error}"),
+                    }
+                }
+            }
+        }
         Err(error) => {
             eprintln!("error: {error}");
             std::process::exit(1);
         }
     }
+}
+
+fn render_terminal_card(name: &str) -> Result<String, AvatarError> {
+    let avatar = render_avatar_terminal(name)?;
+    let words: Vec<&str> = name.split('-').collect();
+    if words.len() != 3 {
+        return Err(AvatarError::InvalidName);
+    }
+    let labels = [
+        format!("{}-", words[0]),
+        format!("{}-", words[1]),
+        words[2].to_string(),
+    ];
+    let avatar_lines: Vec<&str> = avatar.lines().collect();
+    let start = avatar_lines.len().saturating_sub(labels.len()) / 2;
+    let mut lines = Vec::with_capacity(avatar_lines.len());
+
+    for (row, avatar_line) in avatar_lines.iter().enumerate() {
+        if let Some(label) = row.checked_sub(start).and_then(|i| labels.get(i)) {
+            lines.push(format!("{avatar_line}  {label}"));
+        } else {
+            lines.push(avatar_line.trim_end().to_string());
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 fn draw_progress(progress: GenerateProgress, frame: usize) {
@@ -108,5 +201,30 @@ fn format_rate(rate: f64) -> String {
         format!("{:.1}k", rate / 1e3)
     } else {
         format!("{rate:.0}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_card_places_the_name_beside_the_avatar() {
+        let card = render_terminal_card("negunihu-powanajo-himojajy").unwrap();
+        let lines: Vec<&str> = card.lines().collect();
+        assert_eq!(lines.len(), 6);
+        assert!(lines[1].ends_with("  negunihu-"), "{:?}", lines[1]);
+        assert!(lines[2].ends_with("  powanajo-"), "{:?}", lines[2]);
+        assert!(lines[3].ends_with("  himojajy"), "{:?}", lines[3]);
+        assert!(!lines[0].contains("negunihu"));
+        assert_eq!(lines[1].chars().count(), 13 + 2 + 9);
+    }
+
+    #[test]
+    fn terminal_card_rejects_an_invalid_name() {
+        assert_eq!(
+            render_terminal_card("not-a-mns-name"),
+            Err(AvatarError::InvalidName)
+        );
     }
 }

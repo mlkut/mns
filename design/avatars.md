@@ -1,9 +1,12 @@
-# Avatars
+# Pair avatars
 
-Avatars are the little symmetric pixel grid that sits next to each name. They
-are derived deterministically from the name's internal value, so the same name
-always shows the same avatar, and they double as a quick visual check that
-you've got the right domain.
+Pair avatars are the little symmetric pixel grid that sits next to each
+two-word name. They are derived deterministically from the name's internal
+value, so the same name always shows the same avatar, and they double as a
+quick visual check that you've got the right domain.
+
+For **three-word names**, see [trio-avatars.md](./trio-avatars.md), which covers
+the 72-bit **trio avatar**.
 
 ## How an avatar is made
 

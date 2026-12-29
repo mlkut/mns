@@ -1,23 +1,41 @@
 # mns-namegen
 
-Generate a 3-word MNS name offline from arbitrary input.
+Generate a three-word MNS name offline from arbitrary input.
 
 The library hashes the input with BLAKE3, mines a real HashWX proof with `K=20`
-leading zero bits, and derives a deterministic 3-word name.
+leading zero bits, and derives a deterministic three-word name.
 
 ```sh
 cargo run --release -p mns-namegen -- "hello"
 printf 'hello' | cargo run --release -p mns-namegen
 ```
 
-The CLI prints only the generated name. On an interactive terminal it shows a
-live progress bar, measured HashWX rate, elapsed time, and estimated mean time
-while mining. With no argument and an interactive terminal it prints usage
-instead of silently waiting for standard input.
+The CLI writes the generated name to standard output. When stdout is a terminal,
+it shows the name beside the terminal avatar (avatar on the left, the three
+words stacked on the right), with a live progress bar on stderr while mining.
+When stdout is redirected it receives the plain one-line name; pass
+`-a`/`--avatar` to render the avatar card to stderr as well. With no argument on
+an interactive terminal it prints usage instead of silently waiting for
+standard input.
 
 ```rust
 let name = mns_namegen::generate_name(b"hello")?;
 ```
+
+Avatars are derived from the name's 72-bit value as a 13×12 mirrored disc (see
+[`design/trio-avatars.md`](../design/trio-avatars.md)):
+
+```rust
+// SVG using currentColor by default:
+let svg = mns_namegen::render_avatar_svg(&name)?;
+// Or bake in a specific colour:
+let colored_svg = mns_namegen::render_avatar_svg_with_color(&name, "#4b6cff")?;
+// Compact terminal rendering:
+let terminal_avatar = mns_namegen::render_avatar_terminal(&name)?;
+```
+
+`render_avatar_svg` uses `currentColor` so it inherits CSS colour;
+`render_avatar_svg_with_color` fills with the given trusted CSS colour.
 
 For progress reporting in a library UI:
 
@@ -29,12 +47,13 @@ let name = generate_name_with_progress(b"hello", |progress| {
 })?;
 ```
 
-Two-word aliases are not handled here; they remain on the existing
-rate-limited MNS blockchain path.
+Two-word names are not handled here; they remain on the existing rate-limited
+MNS blockchain path.
 
 ## Protocol
 
-- Name: 3 MNS words, 72 bits.
+- Name: three MNS words, 72 bits.
+- Avatar: 13×12 mirrored disc from the 72-bit value.
 - Work: `K=20` leading zero bits, expected `2^20` HashWX calls.
 - HashWX function generation is rotated every 463 attempts.
 - A full 128-bit counter and a 256-bit BLAKE3 digest are used.

@@ -4,4 +4,5 @@ WIP system for decentralized alternative dns system, that doesn't suffer from na
 
 ![screenshot](assets/screenshot.png)
 
+![trio avatars](assets/screenshot-trio.png)
 
