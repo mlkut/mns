@@ -1,0 +1,7 @@
+Repository: https://github.com/tevador/hashwx
+Commit: 74b567a31276a4c5d7cb232a5b7639467f49f961
+License: LGPL-3.0-or-later
+Imported: 2026-11-29
+Native source, headers, CMakeLists.txt, README.md and LICENSE are unmodified.
+COPYING contains the accompanying GPL-3.0 license text.
+This UPSTREAM record and COPYING are distribution metadata added by EQTY.

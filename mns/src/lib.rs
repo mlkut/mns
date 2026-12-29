@@ -8,7 +8,7 @@ mod signed_packet;
 pub use keys::{
     KeyError, KeyType, Keypair, PublicKey, ZSK_LEN, compute_zsk, generate_random_bytes,
 };
-pub use luts::{PREFIXES, SUFFIXES};
+pub use luts::{PREFIX_EXTRA_VOWEL, PREFIXES, SUFFIX_EXTRA_VOWEL, SUFFIXES};
 pub use name::Name;
 pub use signed_packet::{SignedPacket, SignedPacketBuilder, SignedPacketError};
 
