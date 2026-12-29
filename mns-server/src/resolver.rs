@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use mns::Name;
 use mns::SignedPacket;
 use mns::SignedPacketError;
@@ -126,6 +128,7 @@ pub async fn fetch_from_ns(name: &Name, ns: &str) -> Result<Vec<u8>, ResolveErro
     let bytes = reqwest::Client::new()
         .get(&url)
         .header("Accept", content_type::MNS_PAYLOAD)
+        .timeout(Duration::from_secs(5))
         .send()
         .await
         .map_err(|e| ResolveError::Parse(format!("NS fetch failed: {e}")))?

@@ -63,6 +63,35 @@ contract MNSRegistryTest is Test {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // capacity — the 2^40 name cap (register() backstop)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function test_Register_RevertsWhenBatchSpaceExhausted() public {
+        vm.prank(alice);
+        registry.register(bytes32(0), "s1");
+
+        // Cheat the append-only batch array to full (MAX_BATCHES batches) by writing
+        // its length slot directly — 2^32 registrations is untestable. `_batches`
+        // is the first state variable, so its (dynamic-array) length lives inline
+        // at storage slot 0 of the deployed registry.
+        vm.store(address(registry), bytes32(uint256(0)), bytes32(uint256(registry.MAX_BATCHES())));
+
+        // Sanity: nextOrdinal() reads the same slot, so it must now report the
+        // full 2^40-name space; if it doesn't, slot 0 isn't the length slot.
+        assertEq(uint256(registry.nextOrdinal()), uint256(registry.MAX_NAMES()));
+
+        vm.prank(bob);
+        vm.expectRevert("name space exhausted");
+        registry.register(bytes32(0), "should never register");
+        vm.stopPrank();
+    }
+
+    function test_MAX_BATCHES_CoversExactlyTheNameSpace() public view {
+        assertEq(registry.MAX_NAMES(), uint64(2 ** 40));
+        assertEq(registry.MAX_BATCHES(), registry.MAX_NAMES() / registry.BATCH_SIZE());
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // getZoneConfig / getOwner
     // ─────────────────────────────────────────────────────────────────────────
 

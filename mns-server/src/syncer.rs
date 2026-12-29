@@ -68,6 +68,22 @@ impl<R: RegistryReader, S: ZoneStore> Syncer<R, S> {
                             hex::encode(zsk)
                         );
 
+                        // Canary: ordinals at or beyond the 2^40 name cap
+                        // (Name::MAX_ORDINALS) can never map to a Name, so any
+                        // config keyed there is unreachable by name. The
+                        // contract's MAX_BATCHES backstop should make this
+                        // impossible; if we ever see one, log loudly and refuse
+                        // to store it instead of writing dead data that every
+                        // later lookup silently skips.
+                        let Some(name) = Name::from_ordinal(ordinal).ok() else {
+                            error!(
+                                "ordinal {ordinal} is at or beyond the 2^40 name cap; \
+                                refusing to store zone config — registry past capacity \
+                                or the contract backstop is missing"
+                            );
+                            continue;
+                        };
+
                         match event {
                             crate::registry::RegistryEvent::BatchRegistered { .. }
                             | crate::registry::RegistryEvent::BatchUpdated { .. } => {
@@ -87,10 +103,19 @@ impl<R: RegistryReader, S: ZoneStore> Syncer<R, S> {
                                     );
                                 }
                                 // Evict any cached signed packet
+<<<<<<< Updated upstream
                                 if let Ok(name) = Name::from_ordinal(ordinal) {
                                     if let Err(e) = self.store.remove_signed_packet(&name).await {
                                         error!("failed to evict packet for ordinal {ordinal}: {e}");
                                     }
+=======
+<<<<<<< Updated upstream
+                                let name = Name::from_ordinal(ordinal);
+=======
+>>>>>>> Stashed changes
+                                if let Err(e) = self.store.remove_signed_packet(&name).await {
+                                    error!("failed to evict packet for ordinal {ordinal}: {e}");
+>>>>>>> Stashed changes
                                 }
                             }
                         }

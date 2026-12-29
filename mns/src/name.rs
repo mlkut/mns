@@ -4,8 +4,7 @@ use std::{fmt::Display, str::FromStr};
 // LUTs live in crate::luts (frozen — see design/names.md for how they were
 // chosen; there is no generator). A word is <prefix><mid-vowel><suffix><end-vowel>.
 use crate::luts::{
-    PREFIXES, SUFFIXES, PREFIX_EXTRA_VOWEL, SUFFIX_EXTRA_VOWEL, SLOT_MASK,
-    PREFIX_LUT, SUFFIX_LUT,
+    PREFIX_EXTRA_VOWEL, PREFIX_LUT, PREFIXES, SLOT_MASK, SUFFIX_EXTRA_VOWEL, SUFFIX_LUT, SUFFIXES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,7 +69,6 @@ impl Name {
         encode_word(val & MASK_24, &mut result);
         result
     }
-
 }
 
 impl Display for Name {

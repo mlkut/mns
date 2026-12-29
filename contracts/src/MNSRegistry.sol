@@ -65,6 +65,15 @@ contract MNSRegistry {
     /// @notice Number of ordinals per batch. Batches cover [ordinal, ordinal + BATCH_SIZE).
     uint64 public constant BATCH_SIZE = 256;
 
+    /// @notice Registration cap: the 2^40-name space (matches `Name::MAX_ORDINALS`
+    /// in the mns client). `register()` refuses to create a batch at or beyond it.
+    uint64 public constant MAX_NAMES = 2 ** 40;
+
+    /// @notice Highest number of batches that can ever be registered
+    /// (MAX_NAMES / BATCH_SIZE). A backstop — the decaying rate limit reaches it
+    /// only asymptotically, and never in practice.
+    uint64 public constant MAX_BATCHES = MAX_NAMES / BATCH_SIZE;
+
     /// @notice Token bucket: ordinals (tokens) added per REFILL_PERIOD.
     /// At 1,048,576 ordinals/day the bucket refills at ~12 tokens/second.
     /// Each register() consumes BATCH_SIZE tokens.
@@ -234,7 +243,7 @@ contract MNSRegistry {
     function register(bytes32 zsk, string calldata ns) external returns (Batch memory) {
         _validateNs(bytes(ns).length);
         _consumeBucketToken();
-        require(_batches.length < type(uint64).max / BATCH_SIZE, "ID space exhausted, what year is this?");
+        require(_batches.length < MAX_BATCHES, "name space exhausted");
         uint64 newOrdinal = uint64(_batches.length * BATCH_SIZE);
         Batch memory batch = Batch(newOrdinal, msg.sender, ZoneConfig(zsk, ns));
         _batches.push(batch);
