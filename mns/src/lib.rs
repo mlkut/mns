@@ -13,19 +13,20 @@
 //! Offchain callers must assign unique ordinals themselves; the small ordinal
 //! space is intended to be paired with an external rate-limited allocator.
 
+#![forbid(unsafe_code)]
+
 pub mod avatar;
+mod hashwx;
 mod luts;
 #[cfg(feature = "pair-names")]
 mod pair;
 #[cfg(feature = "pair-names")]
 mod pair_avatar;
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::ffi::c_void;
 use std::fmt;
-#[cfg(not(target_arch = "wasm32"))]
-use std::ptr::NonNull;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::hashwx::HashWx;
 
 use crate::luts::{PREFIX_EXTRA_VOWEL, PREFIXES, SUFFIX_EXTRA_VOWEL, SUFFIXES};
 pub use avatar::{
@@ -38,6 +39,63 @@ pub use pair::PairName;
 const NONCES_PER_SEED: u64 = 463;
 const WORD_COUNT: u8 = 3;
 const K_BITS: u32 = 20;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod progress_timer {
+    use std::time::Duration;
+
+    const FALLBACK_REPORT_ATTEMPTS: u32 = 1 << 16;
+
+    pub(super) struct Timer {
+        ticks: u32,
+    }
+
+    impl Timer {
+        pub(super) fn new() -> Self {
+            Self { ticks: 0 }
+        }
+
+        pub(super) fn due(&mut self, _interval: Duration) -> bool {
+            self.ticks = self.ticks.wrapping_add(1);
+            self.ticks >= FALLBACK_REPORT_ATTEMPTS
+        }
+
+        pub(super) fn report(&mut self, _attempts: u128) -> (Duration, f64) {
+            self.ticks = 0;
+            (Duration::ZERO, 0.0)
+        }
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod progress_timer {
+    use std::time::{Duration, Instant};
+
+    pub(super) struct Timer {
+        start: Instant,
+        last_report: Instant,
+    }
+
+    impl Timer {
+        pub(super) fn new() -> Self {
+            let now = Instant::now();
+            Self {
+                start: now,
+                last_report: now,
+            }
+        }
+
+        pub(super) fn due(&mut self, interval: Duration) -> bool {
+            self.last_report.elapsed() >= interval
+        }
+
+        pub(super) fn report(&mut self, attempts: u128) -> (Duration, f64) {
+            let elapsed = self.start.elapsed().max(Duration::from_nanos(1));
+            self.last_report = Instant::now();
+            (elapsed, attempts as f64 / elapsed.as_secs_f64())
+        }
+    }
+}
 
 /// Supported MNS name lengths.
 ///
@@ -53,15 +111,11 @@ pub enum WordCount {
     Three,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-const INTERPRETED_MODE: i32 = 0;
-#[cfg(not(target_arch = "wasm32"))]
-const COMPILED_MODE: i32 = 1;
-
 /// Error returned when a name cannot be generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenerateError {
-    /// The HashWX implementation could not be initialized.
+    /// Retained for API compatibility; the pure-Rust HashWX implementation
+    /// cannot fail to initialize.
     HashWx,
     /// The full 128-bit search counter was exhausted.
     CounterExhausted,
@@ -95,7 +149,20 @@ pub struct GenerateProgress {
 ///
 /// The input is hashed with BLAKE3. The expected work is `2^20` HashWX calls.
 pub fn generate_name(input: &[u8]) -> Result<String, GenerateError> {
-    generate_name_with_progress(input, |_| {})
+    generate_name_with_proof(input).map(|(name, _)| name)
+}
+
+/// Generate a deterministic three-word name and return the proof (counter and
+/// digest) that binds it to `input`.
+///
+/// Publish the input document and the proof if someone should be able to
+/// verify that the name was derived from that document with
+/// [`verify_name_proof`].
+pub fn generate_name_with_proof(input: &[u8]) -> Result<(String, NameProof), GenerateError> {
+    let identity = identity_from_input(input);
+    let proof = mine_proof(&identity, |_| {})?;
+    let name = name_for_proof(&proof);
+    Ok((name, proof))
 }
 
 /// Generate a name while reporting live progress at most every ~100 ms.
@@ -108,101 +175,53 @@ where
     Ok(name_for_proof(&proof))
 }
 
-// ---------------------------------------------------------------------------
-// HashWX FFI
-// ---------------------------------------------------------------------------
-
-#[cfg(not(target_arch = "wasm32"))]
-unsafe extern "C" {
-    fn hashwx_alloc(mode: i32) -> *mut c_void;
-    fn hashwx_make(context: *mut c_void, seed: *const u8);
-    fn hashwx_exec(context: *const c_void, input: u64) -> u64;
-    fn hashwx_free(context: *mut c_void);
-}
-
+/// A proof that a three-word name was derived from an input document.
+///
+/// The `counter` is the search nonce. Given the original `input` bytes, a
+/// verifier recomputes the HashWX call for that counter, checks the `K = 20`
+/// leading-zero-bits target, and derives the name. Verification is cheap
+/// compared with mining: it needs one HashWX call rather than about `2^20`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HashWxError {
-    #[cfg(not(target_arch = "wasm32"))]
-    Allocation,
-    CompilationUnavailable,
+pub struct NameProof {
+    /// The 128-bit search counter (nonce) that succeeded.
+    pub counter: u128,
+    /// The HashWX result computed for `counter` (also recomputed by verifiers).
+    pub hashwx_hash: u64,
+    /// The BLAKE3 proof digest with at least `K = 20` leading zero bits.
+    pub digest: [u8; 32],
 }
 
-/// One HashWX context. Create one per thread; it is deliberately not `Send` or
-/// `Sync`, matching upstream's per-thread native context model.
-#[cfg(not(target_arch = "wasm32"))]
-struct HashWx {
-    context: NonNull<c_void>,
-    seeded: bool,
+/// Error returned when a name proof cannot be verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyError {
+    /// The proof does not match the input or does not meet the work target.
+    InvalidProof,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl HashWx {
-    /// Prefer the native JIT compiler, then fall back to the interpreter.
-    fn new() -> Result<Self, HashWxError> {
-        Self::with_mode(COMPILED_MODE).or_else(|_| Self::with_mode(INTERPRETED_MODE))
-    }
-
-    fn with_mode(mode: i32) -> Result<Self, HashWxError> {
-        // SAFETY: enum discriminants match upstream hashwx_type. The returned
-        // context is owned exclusively by this value and freed exactly once.
-        let raw = unsafe { hashwx_alloc(mode) };
-        if raw as usize == usize::MAX {
-            return Err(HashWxError::CompilationUnavailable);
-        }
-        let context = NonNull::new(raw).ok_or(HashWxError::Allocation)?;
-        Ok(Self {
-            context,
-            seeded: false,
-        })
-    }
-
-    /// Generate a fresh HashWX function from a 32-byte seed.
-    fn set_seed(&mut self, seed: &[u8; 32]) {
-        // SAFETY: context is live and the seed has exactly HASHWX_SEED_SIZE
-        // bytes. hashwx_make does not retain the seed pointer.
-        unsafe { hashwx_make(self.context.as_ptr(), seed.as_ptr()) };
-        self.seeded = true;
-    }
-
-    /// Evaluate the current function at a 64-bit input.
-    fn hash(&self, input: u64) -> u64 {
-        assert!(self.seeded, "HashWX function must be seeded before hashing");
-        // SAFETY: context is live and set_seed has successfully generated a
-        // function for it.
-        unsafe { hashwx_exec(self.context.as_ptr(), input) }
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid name proof")
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for HashWx {
-    fn drop(&mut self) {
-        // SAFETY: this is the sole owner and the pointer came from
-        // hashwx_alloc.
-        unsafe { hashwx_free(self.context.as_ptr()) };
+impl std::error::Error for VerifyError {}
+
+/// Verify that `proof` is a valid derivation from `input`, and return the name.
+///
+/// Recomputes the single HashWX call identified by `proof.counter` (and checks
+/// that the proof digest still has `K = 20` leading zero bits), then derives the
+/// canonical three-word name. Anyone can replay a valid proof; it shows the
+/// name belongs to the input document, not who published it first.
+pub fn verify_name_proof(input: &[u8], proof: &NameProof) -> Result<String, VerifyError> {
+    if leading_zero_bits(&proof.digest) < K_BITS {
+        return Err(VerifyError::InvalidProof);
     }
-}
-
-/// wasm32 builds skip the native HashWX C library; generation reports a
-/// clean `HashWx` error instead of running an unsupported compiler path.
-#[cfg(target_arch = "wasm32")]
-struct HashWx;
-
-#[cfg(target_arch = "wasm32")]
-impl HashWx {
-    fn new() -> Result<Self, HashWxError> {
-        Err(HashWxError::CompilationUnavailable)
+    let identity = identity_from_input(input);
+    let (raw, digest) = recompute_counter(&identity, proof.counter);
+    if raw != proof.hashwx_hash || digest != proof.digest {
+        return Err(VerifyError::InvalidProof);
     }
-
-    #[allow(dead_code)]
-    fn with_mode(_mode: i32) -> Result<Self, HashWxError> {
-        Err(HashWxError::CompilationUnavailable)
-    }
-
-    fn set_seed(&mut self, _seed: &[u8; 32]) {}
-
-    fn hash(&self, _input: u64) -> u64 {
-        unreachable!("HashWX is unavailable on wasm32")
-    }
+    Ok(name_for_proof(proof))
 }
 
 // ---------------------------------------------------------------------------
@@ -285,42 +304,32 @@ fn leading_zero_bits(bytes: &[u8]) -> u32 {
     bits
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Proof {
-    counter: u128,
-    hashwx_hash: u64,
-    digest: [u8; 32],
-}
-
-fn name_for_proof(proof: &Proof) -> String {
+fn name_for_proof(proof: &NameProof) -> String {
     let name_digest = blake3_parts(&[b"mns-namegen/name/v1", &proof.digest, &[WORD_COUNT]]);
     name_from_digest(&name_digest)
 }
 
-#[cfg(test)]
-fn recompute_counter(identity: &[u8; 32], counter: u128) -> Option<(u64, [u8; 32])> {
+fn recompute_counter(identity: &[u8; 32], counter: u128) -> (u64, [u8; 32]) {
     let batch = counter / NONCES_PER_SEED as u128;
     let within = (counter % NONCES_PER_SEED as u128) as u64;
     let challenge = challenge(identity);
     let seed = seed_for_batch(&challenge, batch);
-    let mut hasher = HashWx::new().ok()?;
+    let mut hasher = HashWx::new();
     hasher.set_seed(&seed);
     let raw = hasher.hash(within);
-    Some((raw, pow_digest(&challenge, counter, raw)))
+    (raw, pow_digest(&challenge, counter, raw))
 }
 
 #[cfg(test)]
-fn verify_proof(identity: &[u8; 32], proof: &Proof) -> bool {
+fn verify_proof(identity: &[u8; 32], proof: &NameProof) -> bool {
     if leading_zero_bits(&proof.digest) < K_BITS {
         return false;
     }
-    let Some((raw, digest)) = recompute_counter(identity, proof.counter) else {
-        return false;
-    };
+    let (raw, digest) = recompute_counter(identity, proof.counter);
     raw == proof.hashwx_hash && digest == proof.digest
 }
 
-fn mine_proof<F>(identity: &[u8; 32], on_progress: F) -> Result<Proof, GenerateError>
+fn mine_proof<F>(identity: &[u8; 32], on_progress: F) -> Result<NameProof, GenerateError>
 where
     F: FnMut(GenerateProgress),
 {
@@ -339,15 +348,32 @@ fn mine_proof_with<F>(
     target_bits: u32,
     attempt_limit: Option<u128>,
     report_interval: Duration,
-) -> Result<Proof, GenerateError>
+) -> Result<NameProof, GenerateError>
 where
     F: FnMut(GenerateProgress),
 {
-    let mut hasher = HashWx::new().map_err(|_| GenerateError::HashWx)?;
+    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+    if attempt_limit.is_none() {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(16)
+            .min(NONCES_PER_SEED as usize);
+        if workers > 1 {
+            return mine_proof_parallel(
+                identity,
+                on_progress,
+                target_bits,
+                report_interval,
+                workers,
+            );
+        }
+    }
+
+    let mut hasher = HashWx::new();
     let challenge = challenge(identity);
     let max_batch = (u128::MAX - (NONCES_PER_SEED as u128 - 1)) / NONCES_PER_SEED as u128;
-    let start = Instant::now();
-    let mut last_report = start;
+    let mut timer = progress_timer::Timer::new();
     let mut batch = 0u128;
 
     loop {
@@ -367,24 +393,23 @@ where
             let digest = pow_digest(&challenge, counter, hashwx_hash);
 
             if leading_zero_bits(&digest) >= target_bits {
-                return Ok(Proof {
+                return Ok(NameProof {
                     counter,
                     hashwx_hash,
                     digest,
                 });
             }
 
-            if last_report.elapsed() >= report_interval {
-                if let Some(attempts) = counter.checked_add(1) {
-                    let elapsed = start.elapsed().max(Duration::from_nanos(1));
-                    on_progress(GenerateProgress {
-                        attempts,
-                        expected_attempts: 1u128.checked_shl(target_bits).unwrap_or(u128::MAX),
-                        elapsed,
-                        hashes_per_sec: attempts as f64 / elapsed.as_secs_f64(),
-                    });
-                    last_report = Instant::now();
-                }
+            if timer.due(report_interval)
+                && let Some(attempts) = counter.checked_add(1)
+            {
+                let (elapsed, hashes_per_sec) = timer.report(attempts);
+                on_progress(GenerateProgress {
+                    attempts,
+                    expected_attempts: 1u128.checked_shl(target_bits).unwrap_or(u128::MAX),
+                    elapsed,
+                    hashes_per_sec,
+                });
             }
         }
 
@@ -394,6 +419,152 @@ where
     }
 }
 
+/// A window of consecutive seed batches searched with a shared work queue.
+///
+/// Tasks are handed out in ascending counter order. Once the earliest winner
+/// is known, workers stop taking later tasks, and the main thread returns the
+/// lowest winning counter in the window so parallel mining produces the same
+/// proof as a sequential search.
+#[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+struct MiningWindow {
+    challenge: [u8; 32],
+    first_batch: u128,
+    functions: Box<[crate::hashwx::HashWxFunction]>,
+    target_bits: u32,
+    total_tasks: u32,
+    next_task: std::sync::atomic::AtomicU32,
+    earliest_winner: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+fn mine_proof_parallel<F>(
+    identity: &[u8; 32],
+    mut on_progress: F,
+    target_bits: u32,
+    report_interval: Duration,
+    workers: usize,
+) -> Result<NameProof, GenerateError>
+where
+    F: FnMut(GenerateProgress),
+{
+    use crate::hashwx::{HashWxFunction, HashWxScratch};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, mpsc};
+
+    std::thread::scope(|scope| -> Result<NameProof, GenerateError> {
+        let (results_tx, results_rx) = mpsc::channel::<Option<(u128, u64, [u8; 32])>>();
+        let mut senders = Vec::with_capacity(workers);
+
+        for _ in 0..workers {
+            let (job_tx, job_rx) = mpsc::channel::<Arc<MiningWindow>>();
+            let results_tx = results_tx.clone();
+            scope.spawn(move || {
+                let mut scratch = HashWxScratch::new();
+                while let Ok(window) = job_rx.recv() {
+                    let mut best = None;
+                    loop {
+                        let task = window.next_task.fetch_add(1, Ordering::Relaxed);
+                        if task >= window.total_tasks {
+                            break;
+                        }
+                        if task > window.earliest_winner.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let nonces_per_seed = NONCES_PER_SEED as u32;
+                        let batch_offset = task / nonces_per_seed;
+                        let within = task % nonces_per_seed;
+                        let function = &window.functions[batch_offset as usize];
+                        let counter = (window.first_batch + u128::from(batch_offset))
+                            * NONCES_PER_SEED as u128
+                            + u128::from(within);
+                        let hash = function.hash(u64::from(within), &mut scratch);
+                        let digest = pow_digest(&window.challenge, counter, hash);
+                        if leading_zero_bits(&digest) >= window.target_bits {
+                            window.earliest_winner.fetch_min(task, Ordering::Relaxed);
+                            best = Some((counter, hash, digest));
+                            break;
+                        }
+                    }
+                    if results_tx.send(best).is_err() {
+                        break;
+                    }
+                }
+            });
+            senders.push(job_tx);
+        }
+        drop(results_tx);
+
+        let challenge = challenge(identity);
+        let max_batch = (u128::MAX - (NONCES_PER_SEED as u128 - 1)) / NONCES_PER_SEED as u128;
+        let window_batches = (workers as u64) * 8;
+        let mut timer = progress_timer::Timer::new();
+        let mut first_batch = 0u128;
+
+        loop {
+            if first_batch > max_batch {
+                return Err(GenerateError::CounterExhausted);
+            }
+            let remaining = max_batch - first_batch + 1;
+            let batch_count = u128::from(window_batches).min(remaining) as u64;
+            let functions: Vec<HashWxFunction> = (0..batch_count)
+                .map(|offset| {
+                    let batch = first_batch + u128::from(offset);
+                    HashWxFunction::new(&seed_for_batch(&challenge, batch))
+                })
+                .collect();
+            let window = Arc::new(MiningWindow {
+                challenge,
+                first_batch,
+                functions: functions.into_boxed_slice(),
+                target_bits,
+                total_tasks: batch_count as u32 * NONCES_PER_SEED as u32,
+                next_task: AtomicU32::new(0),
+                earliest_winner: AtomicU32::new(u32::MAX),
+            });
+
+            for sender in &senders {
+                if sender.send(Arc::clone(&window)).is_err() {
+                    return Err(GenerateError::HashWx);
+                }
+            }
+
+            let mut best: Option<(u128, u64, [u8; 32])> = None;
+            for _ in 0..workers {
+                let result = results_rx.recv().map_err(|_| GenerateError::HashWx)?;
+                if let Some(candidate) = result
+                    && best.is_none_or(|(counter, _, _)| candidate.0 < counter)
+                {
+                    best = Some(candidate);
+                }
+            }
+            if let Some((counter, hashwx_hash, digest)) = best {
+                return Ok(NameProof {
+                    counter,
+                    hashwx_hash,
+                    digest,
+                });
+            }
+
+            let next_batch = first_batch + u128::from(batch_count);
+            if timer.due(report_interval)
+                && let Some(last_attempt) = next_batch
+                    .checked_mul(NONCES_PER_SEED as u128)
+                    .and_then(|attempts| attempts.checked_sub(1))
+            {
+                let attempts = last_attempt.saturating_add(1);
+                let (elapsed, hashes_per_sec) = timer.report(attempts);
+                on_progress(GenerateProgress {
+                    attempts,
+                    expected_attempts: 1u128.checked_shl(target_bits).unwrap_or(u128::MAX),
+                    elapsed,
+                    hashes_per_sec,
+                });
+            }
+            first_batch = next_batch;
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "pair-names")]
@@ -401,32 +572,24 @@ mod tests {
 
     use super::*;
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn seed_from_text(text: &[u8]) -> [u8; 32] {
         let mut seed = [0u8; 32];
         seed[..text.len()].copy_from_slice(text);
         seed
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn hashwx_upstream_vectors_agree_in_both_modes() {
+    fn hashwx_upstream_vectors() {
         let seed1 = seed_from_text(b"This is a test seed for hashwx");
         let seed2 = seed_from_text(b"Lorem ipsum dolor sit amet");
 
-        for mode in [INTERPRETED_MODE, COMPILED_MODE] {
-            let mut hasher = match HashWx::with_mode(mode) {
-                Ok(hasher) => hasher,
-                Err(HashWxError::CompilationUnavailable) if mode == COMPILED_MODE => continue,
-                Err(error) => panic!("{error:?}"),
-            };
-            hasher.set_seed(&seed1);
-            assert_eq!(hasher.hash(0), 0x973684176f8ee362);
-            assert_eq!(hasher.hash(123456), 0x401983bb07d69b07);
-            hasher.set_seed(&seed2);
-            assert_eq!(hasher.hash(123456), 0x4af38d834a9a8d3d);
-            assert_eq!(hasher.hash(987654321123456789), 0x6a8a5514432e17a3);
-        }
+        let mut hasher = HashWx::new();
+        hasher.set_seed(&seed1);
+        assert_eq!(hasher.hash(0), 0x973684176f8ee362);
+        assert_eq!(hasher.hash(123456), 0x401983bb07d69b07);
+        hasher.set_seed(&seed2);
+        assert_eq!(hasher.hash(123456), 0x4af38d834a9a8d3d);
+        assert_eq!(hasher.hash(987654321123456789), 0x6a8a5514432e17a3);
     }
 
     #[cfg(feature = "pair-names")]
@@ -486,7 +649,7 @@ mod tests {
             "d3d8a16e59c0ecc44e61558a81cfeac6eb24372c24f53dc4e2fb22a56416230b"
         );
 
-        let proof = Proof {
+        let proof = NameProof {
             counter: 1_768_339,
             hashwx_hash: 0xbf4d_5ac2_ebbb_828d,
             digest: bytes_from_hex(
@@ -496,19 +659,40 @@ mod tests {
         assert!(leading_zero_bits(&proof.digest) >= K_BITS);
         assert!(verify_proof(&identity, &proof));
         assert_eq!(name_for_proof(&proof), "bowulusy-buhopafy-pufisuzy");
+        assert_eq!(
+            verify_name_proof(input, &proof),
+            Ok("bowulusy-buhopafy-pufisuzy".to_string())
+        );
+        assert_eq!(
+            verify_name_proof(b"other input", &proof),
+            Err(VerifyError::InvalidProof)
+        );
+        let mut bad_digest =
+            bytes_from_hex("00000ab2038513f5ef1b5d4874eb3a46b42e4ca65ef96a426f8318433e9951b1");
+        bad_digest[31] ^= 1;
+        assert_eq!(
+            verify_name_proof(
+                input,
+                &NameProof {
+                    digest: bad_digest,
+                    ..proof
+                }
+            ),
+            Err(VerifyError::InvalidProof)
+        );
         assert_eq!(name_for_proof(&proof).split('-').count(), 3);
 
         assert!(!verify_proof(&identity_from_input(b"other input"), &proof));
 
-        let mut tampered_hash = proof.clone();
+        let mut tampered_hash = proof;
         tampered_hash.hashwx_hash ^= 1;
         assert!(!verify_proof(&identity, &tampered_hash));
 
-        let mut bad_digest = proof.clone();
+        let mut bad_digest = proof;
         bad_digest.digest[31] ^= 1;
         assert!(!verify_proof(&identity, &bad_digest));
 
-        let mut wrong_counter = proof.clone();
+        let mut wrong_counter = proof;
         wrong_counter.counter += 1;
         assert!(!verify_proof(&identity, &wrong_counter));
     }
@@ -566,13 +750,38 @@ mod tests {
         // this arbitrary counter does not happen to meet the K=20 target.
         let identity = identity_from_input(b"high counter");
         let counter = 1u128 << 100;
-        let (hashwx_hash, digest) = recompute_counter(&identity, counter).unwrap();
-        let high_counter = Proof {
+        let (hashwx_hash, digest) = recompute_counter(&identity, counter);
+        let high_counter = NameProof {
             counter,
             hashwx_hash,
             digest,
         };
         assert!(!verify_proof(&identity, &high_counter));
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+    #[test]
+    fn parallel_mining_matches_sequential_proofs() {
+        for input in [
+            b"parallel proof one".as_slice(),
+            b"parallel proof two".as_slice(),
+        ] {
+            let identity = identity_from_input(input);
+            for target_bits in [0, 8] {
+                let sequential = mine_proof_with(
+                    &identity,
+                    |_| {},
+                    target_bits,
+                    Some(u128::MAX),
+                    Duration::ZERO,
+                )
+                .unwrap();
+                let parallel =
+                    mine_proof_with(&identity, |_| {}, target_bits, None, Duration::ZERO).unwrap();
+                assert_eq!(parallel, sequential);
+                assert!(leading_zero_bits(&parallel.digest) >= target_bits);
+            }
+        }
     }
 
     fn bytes_from_hex(text: &str) -> [u8; 32] {

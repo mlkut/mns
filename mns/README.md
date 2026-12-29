@@ -20,16 +20,14 @@ and coordination caveats.
 
 ## Build
 
-A C11 compiler is required because `build.rs` compiles the vendored HashWX C
-code with `cc` (Xcode Command Line Tools or Clang/GCC on Unix, MSVC 2019 16.7+
-on Windows). `wasm32` is not supported: name generation returns
-`GenerateError::HashWx` there. Use `--release` for practical mining speed.
-
-The vendored HashWX library prefers its native JIT and falls back to the
-interpreter when no compiled backend is available. Some hardened runtimes
-that deny executable memory (for example a hardened macOS runtime without the
-JIT entitlement) are not detected by that fallback; run with executable memory
-allowed if compiled mode is selected.
+The HashWX implementation is pure safe Rust (`#![forbid(unsafe_code)]`): the
+`mns` crate has no build script and does not compile the vendored C HashWX
+code, and HashWX uses no JIT or executable-memory allocation. `wasm32` builds
+and verifies proofs; mining also works there single-threaded, but progress
+timing is unavailable on `wasm32-unknown-unknown` (reported elapsed time and
+hash rate are zero). On native targets, mining uses available CPU cores
+(capped at 16). Use `--release` for practical mining speed. Proof verification
+performs a single HashWX call.
 
 Run the CLI from the repository:
 
@@ -150,11 +148,13 @@ OpenTimestamps) or registry for first-publication order.
 
 ## License
 
-The crate's own code is MIT licensed. HashWX is vendored at upstream commit
-`74b567a31276a4c5d7cb232a5b7639467f49f961` under `vendor/hashwx/` and is
+The crate's own code is MIT licensed. The safe Rust HashWX implementation in
+`src/hashwx/mod.rs` and `src/hashwx/tables.rs` is translated from HashWX at
+upstream commit `74b567a31276a4c5d7cb232a5b7639467f49f961` and remains
 LGPL-3.0-or-later; the combined package is therefore
-`MIT AND LGPL-3.0-or-later`. The vendored `COPYING`, `LICENSE`, and `UPSTREAM`
-files are in `vendor/hashwx/`. Because HashWX is linked into binaries built
-from the library, distributors must also satisfy the LGPL relinking/source-offer
-requirements for that component. See the crate's `LICENSE` file for the MIT
-text.
+`MIT AND LGPL-3.0-or-later`. The upstream source and the accompanying
+`COPYING`, `LICENSE`, and `UPSTREAM` metadata files are retained under
+`vendor/hashwx/` for provenance and reference (they are not compiled or
+linked). Because the HashWX-derived Rust code is compiled into binaries,
+distributors should still satisfy the LGPL source/relinking obligations for
+that portion. See the crate's `LICENSE` file for the MIT text.
