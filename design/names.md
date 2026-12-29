@@ -13,7 +13,7 @@ can safely rate-limit and assign unique ordinals.
 
 A three-word name is three 8-letter words joined by dashes, e.g.
 `negunihu-powanajo-himojajy`, for **26 characters** total. Every word is built
-from two 3-letter pieces plus two fixed vowels:
+from two 3-letter pieces plus one vowel from each of two fixed vowel sets:
 
 ```
 prefix + mid-vowel + suffix + end-vowel
@@ -30,25 +30,64 @@ closes cleanly.
 
 ### How a three-word name is generated
 
-The crate hashes arbitrary input bytes with BLAKE3, mines a HashWX proof whose
-domain-separated BLAKE3 digest has `K=20` leading zero bits, and derives the
-72-bit name as the first 72 bits of a domain-separated BLAKE3 hash of the
-winning proof digest. The name is then split into three 24-bit words.
+The crate hashes arbitrary input bytes (a document) with BLAKE3, mines a
+HashWX proof whose domain-separated BLAKE3 digest has `K=20` leading zero bits,
+and derives the 72-bit name as the first 72 bits of a domain-separated BLAKE3
+hash of the winning proof digest. The name is then split into three 24-bit
+words.
+
+The winning 128-bit search counter is the nonce. Given the input document and
+the proof (`NameProof`: counter, HashWX result, proof digest), anyone can
+recompute the single HashWX call and check the name with `verify_name_proof`,
+which is cheap compared with mining. (`generate_name` returns only the name;
+`generate_name_with_proof` also returns the proof.)
 
 - The same input always produces the same three-word name.
-- Mining takes about `2^20` HashWX calls on average.
+- Mining takes about `2^20` HashWX calls on average; verification needs one.
 - There is no ordinal registration cap and no `2^40` limit: every 72-bit value
   is a valid three-word string, so all **`2^72` ≈ 4.7×10²¹** values are
   available.
-- The proof-of-work is a local rate limit for producing names; it is not a
-  guarantee of ASIC resistance and does not prove ownership or global
-  uniqueness.
+- The proof-of-work is a practical work factor, not a guarantee of ASIC
+  resistance, ownership, or global uniqueness. What it buys depends on whether
+  a verifier checks the proof; see below.
+
+### Bare names vs proof-bound names
+
+**Bare names.** Every 72-bit value is a valid name, so anyone can encode a
+chosen name or avatar directly (with no mining at all), and `A^-1` turns a
+chosen avatar value into a valid name. For bare names the PoW adds no attacker
+cost. The practical defenses are the 72-bit collision space, avatar mixing
+(one-character name edits change 43–97 cells), and careful name/avatar checks.
+
+**Proof-bound names.** To prove a name belongs to a document — for example a
+canonical document containing the public keys you will sign with:
+
+1. encode the document bytes, then mine with `generate_name_with_proof` to get
+   the name and its `NameProof` (keep the counter/nonce);
+2. publish the document and the name with the `NameProof` (which carries the
+   counter/nonce) so anyone can check the binding;
+3. a verifier runs `verify_name_proof(document, &proof)`, confirms the name,
+   and can then verify signatures made by the private keys in the document.
+   Never put secret keys in the document.
+
+Anyone can replay a valid proof; it proves the name is the protocol output for
+that document and nonce, not who mined it first. Ordering/ownership still needs
+an external first-publication mechanism such as OpenTimestamps or a registry.
+
+In this proof-bound mode the PoW is a real practical rate limit: a fresh bound
+name costs about `2^20` HashWX calls, binding a *different* document/key to an
+existing exact 72-bit name costs about `2^92` attempts, and reaching any of `M`
+acceptable lookalikes or avatars costs roughly `2^20 · 2^72 / M` attempts.
+ASICs can lower the constant, which is why this is practical deterrence rather
+than a mathematical guarantee; timestamping establishes order independently.
+See [avatars.md](./avatars.md) for the avatar-closeness costs.
 
 No registry is needed to produce or display a three-word name. Two independent
 generators can produce the same name by chance, but with a 72-bit space the
 birthday collision probability is negligible at realistic scales (about
 `N² / 2^73`; roughly one in ten billion for a million names). The scheme is a
-deterministic naming and visual-identity tool, not an ownership proof.
+deterministic naming and visual-identity tool, not an ownership proof by
+itself.
 
 Three-word names use 72-bit avatars — see [avatars.md](./avatars.md).
 
@@ -153,9 +192,9 @@ Italian / Portuguese / Catalan. Then the result was checked by blind testers
 ## Design goals, in one line each
 
 - **Readable** — open syllables, always ends in a vowel, no tricky letters.
-- **Safe** — banned 3-letter strings (`fuk`, `sik`, `jod`, …) are excluded, and
-  profanity that can *form* inside a word (e.g. `fak` in `lofakin`) was
-  measured while picking the lists.
+- **Safe** — banned 3-letter strings (`fuk`, `sik`, `jod`, …) are excluded from
+  individual pieces; cross-boundary formations were measured when picking the
+  lists but are not all eliminated (e.g. `bafakaby` contains `fak`).
 - **Fair** — for the ordinal-based extension, every name has the same shape and
   the fixed permutation makes small ordinals look unremarkable.
 - **Phishing resistant** — visible lookalikes are understood up front, and
@@ -166,9 +205,12 @@ Italian / Portuguese / Catalan. Then the result was checked by blind testers
 A repeated-piece word like `zazozaza` exists only because the prefix and
 suffix lists are not fully separate: **621 of the 1,024** prefix pieces are
 also usable as suffixes. That overlap is the price of keeping the full name
-space. The only way to make repeats impossible is 512-piece lists, which would
-give a smaller space (and for two-word names `2^44 ≈ 17.6 trillion` values,
-though the ordinal codec only uses `2^40` of them anyway).
+space. There are only `17 × 5 × 17 = 1,445` possible CVC pieces, so two
+1,024-entry lists cannot be disjoint. The maximum disjoint split (722/723)
+would cut the per-word space roughly in half; the clean power-of-two
+alternative, 512-piece lists, gives `2^44 ≈ 17.6 trillion` two-word values (or
+`2^66` three-word values), and the ordinal codec only uses `2^40` of the
+two-word space anyway.
 
 ## How the lists were picked (for the record)
 

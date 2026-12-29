@@ -72,9 +72,10 @@ scanning the actual codec:
 | 23,759,741 | `mafojasu-lopivada` (23,759,741) | 5 bits / 8 px | ![23,759,741](assets/pair-avatars/near-23759741.svg) |
 
 The closest doppelgänger creeps closer only very slowly — advancing through
-tens of millions of ordinals buys just a few pixels, and a truly confusing twin
-(≤1–2 bits) is expected only around 240 billion names or beyond the `2^40`
-cap. Every avatar stays different by at least one pixel.
+tens of millions of ordinals buys just a few pixels. A ≤2-bit twin is expected
+only around 240 billion names (inside the `2^40` cap, which is ~1.1 trillion),
+while a ≤1-bit twin is expected around 5.7 trillion names, beyond the cap.
+Every avatar stays different by at least one pixel.
 
 ## Why aren't near-identical pairs simply impossible?
 

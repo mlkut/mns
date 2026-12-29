@@ -29,7 +29,7 @@ pragma solidity ^0.8.33;
 /// REFILL_RATE bounds the sustained daily throughput.
 ///
 /// At the default constants:
-///   - Sustained max: 4,096 batch registrations/day (~12 trillion ordinals/day)
+///   - Sustained max: 4,096 batch registrations/day (~1,048,576 ordinals/day)
 ///   - Burst: 8 batch registrations before rate limiting kicks in
 ///   - Refill: one batch slot every ~21 seconds (well under one RSK block)
 ///
@@ -65,10 +65,15 @@ contract MNSRegistry {
     /// @notice Number of ordinals per batch. Batches cover [ordinal, ordinal + BATCH_SIZE).
     uint64 public constant BATCH_SIZE = 256;
 
+    /// @notice Maximum ordinal count for the two-word name codec (`2^40`).
+    /// Ordinals at or beyond this cap cannot be encoded as pair names.
+    uint64 public constant MAX_ORDINALS = 2 ** 40;
+
     /// @notice Token bucket: ordinals (tokens) added per REFILL_PERIOD.
     /// At 1,048,576 ordinals/day the bucket refills at ~12 tokens/second.
     /// Each register() consumes BATCH_SIZE tokens.
-    /// Sustained max: REFILL_RATE / BATCH_SIZE = 4,096 batch registrations/day.
+    /// Sustained max: REFILL_RATE / BATCH_SIZE = 4,096 batch registrations/day
+    /// = 1,048,576 ordinals/day.
     uint64 public constant REFILL_RATE = 2 ** 20;
 
     /// @notice Token bucket: maximum burst size.
@@ -143,6 +148,10 @@ contract MNSRegistry {
     /// Initialized to deployment time.
     uint256 private _lastRefill = block.timestamp;
 
+    /// @dev Sub-token remainder numerator (`< REFILL_PERIOD`) carried between
+    /// writes so fractional accrual is not lost to integer division.
+    uint256 private _accrualRemainder;
+
     // ─────────────────────────────────────────────────────────────────────────
     // Events
     // ─────────────────────────────────────────────────────────────────────────
@@ -216,9 +225,9 @@ contract MNSRegistry {
 
     /// @notice Seconds until a batch registration is available (0 = now).
     function estimatedWaitTime() external view returns (uint256) {
-        (uint64 current,,) = _computeBucket();
+        (uint64 current,,, uint256 remainder) = _computeBucket();
         if (current >= BATCH_SIZE) return 0;
-        return _computeWait(current);
+        return _computeWait(current, remainder);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -234,7 +243,7 @@ contract MNSRegistry {
     function register(bytes32 zsk, string calldata ns) external returns (Batch memory) {
         _validateNs(bytes(ns).length);
         _consumeBucketToken();
-        require(_batches.length < type(uint64).max / BATCH_SIZE, "ID space exhausted, what year is this?");
+        require(_batches.length < MAX_ORDINALS / BATCH_SIZE, "ID space exhausted, what year is this?");
         uint64 newOrdinal = uint64(_batches.length * BATCH_SIZE);
         Batch memory batch = Batch(newOrdinal, msg.sender, ZoneConfig(zsk, ns));
         _batches.push(batch);
@@ -316,32 +325,45 @@ contract MNSRegistry {
 
     /// @dev Consumes BATCH_SIZE tokens from the bucket (one per ordinal in the batch).
     /// Reverts with RateLimit(estimatedWaitSeconds) if insufficient tokens.
-    /// Advances _lastRefill by the floor of the accrual window so fractional time carries over.
+    /// Carries the fractional token remainder across writes.
     function _consumeBucketToken() private {
-        (uint64 current,, uint256 accrued) = _computeBucket();
+        (uint64 current,,, uint256 remainder) = _computeBucket();
         if (current < BATCH_SIZE) {
-            revert RateLimit(_computeWait(current));
+            revert RateLimit(_computeWait(current, remainder));
         }
         _bucket = current - BATCH_SIZE;
-        _lastRefill += (accrued * REFILL_PERIOD) / REFILL_RATE;
+        _lastRefill = block.timestamp;
+        _accrualRemainder = remainder;
     }
 
     /// @dev Computes the wait time in seconds to accumulate `BATCH_SIZE - current` tokens.
-    function _computeWait(uint64 current) private pure returns (uint256) {
-        uint256 deficit = BATCH_SIZE - current;
-        return (deficit * REFILL_PERIOD + REFILL_RATE - 1) / REFILL_RATE;
+    function _computeWait(uint64 current, uint256 remainder) private pure returns (uint256) {
+        uint256 needed = uint256(BATCH_SIZE - current) * REFILL_PERIOD;
+        return (needed - remainder + REFILL_RATE - 1) / REFILL_RATE;
     }
 
     /// @dev Computes the current bucket level as of block.timestamp without
     /// writing state. Safe to call from view functions.
-    function _computeBucket() private view returns (uint64 current, uint256 elapsed, uint256 accrued) {
+    /// Returns the carried sub-token remainder; a full bucket discards overflow.
+    function _computeBucket()
+        private
+        view
+        returns (uint64 current, uint256 elapsed, uint256 accrued, uint256 remainder)
+    {
         elapsed = block.timestamp - _lastRefill;
-        accrued = (elapsed * REFILL_RATE) / REFILL_PERIOD;
+        uint256 product = elapsed * REFILL_RATE + _accrualRemainder;
+        accrued = product / REFILL_PERIOD;
+        remainder = product % REFILL_PERIOD;
         if (accrued == 0) {
             current = _bucket;
         } else {
             uint256 newBucket = uint256(_bucket) + accrued;
-            current = newBucket > BUCKET_CAPACITY ? BUCKET_CAPACITY : uint64(newBucket);
+            if (newBucket > BUCKET_CAPACITY) {
+                current = BUCKET_CAPACITY;
+                remainder = 0;
+            } else {
+                current = uint64(newBucket);
+            }
         }
     }
 

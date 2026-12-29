@@ -128,7 +128,7 @@ bijection, so the random-match probabilities depend on the distance between
 probability 1/2, so the chance it lands within `d` bits of `V` is the binomial
 tail `(C(72,0) + … + C(72,d)) / 2^72`:
 
-| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ generator HashWX calls for one draw at `K=20` |
+| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ HashWX calls for one proof-bound draw at `K=20` |
 |---:|---:|---:|---:|---:|
 | 0 | 0 | `2^-72` | `2^72` (4.7×10²¹) | `2^92` (5.0×10²⁷) |
 | 1 | ~2 | `2^-65.8` | `2^65.8` | `2^85.8` |
@@ -138,12 +138,12 @@ tail `(C(72,0) + … + C(72,d)) / 2^72`:
 | 10 | ~18 | `2^-32.8` | `2^32.8` (~7.4×10⁹) | `2^52.8` (~7.8×10¹⁵) |
 | 12 | ~22 | `2^-27.9` | `2^27.9` (~2.5×10⁸) | `2^47.9` (~2.6×10¹⁴) |
 
-The last column uses the generator's expected `2^20` HashWX calls per fresh
-name. That is the expected work for `mns` to produce a random name landing
-this close in `V`, not an attacker cost: valid names can be constructed or
-sampled without HashWX. A chosen `V` can be turned into a valid name with
-`A^-1` at zero mining cost, but that name is not textually close to the
-target; see below.
+The last column uses the expected `2^20` HashWX calls per fresh name. In
+**proof-bound mode** (see [names.md](./names.md)) this is the attacker cost to
+obtain a valid name bound to a document that lands this close in `V`: each
+candidate must satisfy the proof before the verifier accepts it. Without proof
+enforcement (bare names), valid names can be constructed or sampled at zero
+mining cost via `A^-1`, so this column is not an attacker cost in that mode.
 
 The extra 24 bits over pair avatars are the main random-sampling upgrade. A
 random 72-bit value is 16.7 million times less likely to match a fixed value
@@ -200,16 +200,20 @@ proof of ownership.
   132 cells) with probability about `2^-48`; a 12-bit difference (about 22
   cells) has probability about `2^-28`. For comparison, a pair avatar has a
   ~7-bit neighbour among only ~16.8 million random values. These are random
-  draw probabilities, not costs for a deliberately constructed name.
+  draw probabilities; in bare-name mode a deliberately constructed name
+  bypasses them, while in proof-bound mode each draw also costs about `2^20`
+  HashWX calls (the last column of the table above).
 - **One-character name lookalikes:** the mixing matrix guarantees that any
   feasible one-character name edit changes at least 43 avatar cells, so a
   visually similar name gets an obviously different avatar.
-- **Deliberately chosen neighbours:** because the codec and `A` are public, an
-  attacker can pick a `V` close to the target avatar and invert `A` to get a
-  valid three-word name at zero mining cost. That name is unrelated to the
-  target name. Finding a string that is close in **both** the name text and the
-  avatar requires searching both constraints; it is not a free bit flip.
-  Reading the name carefully remains essential.
+- **Deliberately chosen neighbours:** for bare names, because the codec and
+  `A` are public, an attacker can pick a `V` close to the target avatar and
+  invert `A` to get a valid three-word name at zero mining cost; that name is
+  unrelated to the target name. For proof-bound names the attacker must also
+  satisfy the PoW for a document, so the HashWX costs in the table above apply.
+  Finding a string close in **both** name text and avatar requires searching
+  both constraints either way; it is not a free bit flip. Reading the name
+  carefully remains essential.
 
 ## Why near-identical three-word avatars aren't simply impossible
 
@@ -223,8 +227,9 @@ detection.
 
 The `2^72` space limits accidental random collisions, and there is no ordinal
 cap — unlike the optional pair extension, which only uses `2^40` of its `2^48`
-values through the ordinal codec. The generator's `2^20`-call mining cost does
-not add a barrier for an attacker, because any chosen 72-bit value encodes
-directly into a valid name. The mixing step makes name lookalikes visually
+values through the ordinal codec. The `2^20`-call mining cost adds no barrier
+for bare names, because any chosen 72-bit value encodes directly into a valid
+name; for proof-bound names it makes targeting a fixed name/avatar expensive
+(see the table above). The mixing step makes name lookalikes visually
 distinct, but the avatar remains a visual check rather than a security
 boundary.

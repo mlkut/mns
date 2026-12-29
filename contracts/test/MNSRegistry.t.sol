@@ -452,6 +452,8 @@ contract MNSRegistryTest is Test {
         vm.warp(block.timestamp + 22);
         registry.register(bytes32(0), "s");
         vm.warp(block.timestamp + 20);
+        assertEq(registry.estimatedWaitTime(), 1);
+        vm.warp(block.timestamp + 1);
         assertEq(registry.estimatedWaitTime(), 0);
         registry.register(bytes32(0), "s");
     }

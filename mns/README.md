@@ -5,7 +5,12 @@ Generate and render offline MNS names and avatars.
 Three-word names are the default. The library hashes arbitrary input with
 BLAKE3, mines a HashWX proof whose domain-separated BLAKE3 digest has `K=20`
 leading zero bits, and derives a deterministic 72-bit three-word name from the
-winning proof.
+winning proof. `generate_name_with_proof` also returns the `NameProof` (counter,
+HashWX result, and digest) so anyone can verify the name is bound to the input
+document with `verify_name_proof`, which needs one HashWX call instead of
+mining. Bare names can be encoded directly; proof-bound names make targeted
+grinding expensive, but replay of a valid proof is possible, so ordering needs
+an external timestamp such as OpenTimestamps or a registry.
 
 Two-word names are an optional extension behind the non-default `pair-names`
 Cargo feature: `PairName` maps an allocator-assigned ordinal in `0..2^40` to a
@@ -58,6 +63,19 @@ three-word name.
 ```rust
 let name = mns::generate_name(b"hello")?;
 ```
+
+Proof-bound workflow (the document can contain public signing keys):
+
+```rust
+let document = b"...canonical public-key document...";
+let (name, proof) = mns::generate_name_with_proof(document)?;
+assert_eq!(mns::verify_name_proof(document, &proof)?, name);
+```
+
+Anyone can replay the proof: it proves the name is the protocol output for
+that document and nonce, not who published it first. Ordering needs an
+external timestamp such as OpenTimestamps or a registry; sign with the private
+keys from the document and never include secret keys in the document.
 
 Avatars are derived from the name's 72-bit value as a 13×12 mirrored disc (see
 [`design/avatars.md`](../design/avatars.md)). Before drawing, the
@@ -112,6 +130,9 @@ let name = generate_name_with_progress(b"hello", |progress| {
 - Mining: HashWX functions rotate every 463 counters. Each attempt computes
   `digest = BLAKE3("mns-namegen/pow/hashwx-result/v1" || challenge || counter || hashwx_result)`;
   success is 20 leading zero bits in `digest` (expected `2^20` HashWX calls).
+- Proof: the 128-bit `counter` is the nonce; `NameProof { counter, hashwx_hash,
+  digest }` can be verified with `verify_name_proof(input, &proof)`, which
+  recomputes one HashWX call and checks the derived name.
 - Name derivation: the 72-bit name is the first 72 bits of a domain-separated
   BLAKE3 hash of the winning proof digest.
 - A full 128-bit counter and a 256-bit BLAKE3 digest are used.
@@ -121,7 +142,11 @@ let name = generate_name_with_progress(b"hello", |progress| {
 The `mns-namegen/...` domain-separation strings are frozen protocol constants
 kept for compatibility with existing test vectors.
 
-No proof-of-work is guaranteed to remain ASIC-resistant.
+No proof-of-work is guaranteed to remain ASIC-resistant. The PoW is a
+practical rate limit for proof-bound names, not a mathematical guarantee:
+bare names can be constructed directly, and a valid proof can be replayed by
+anyone. Use signatures for key control and a timestamp (for example
+OpenTimestamps) or registry for first-publication order.
 
 ## License
 
