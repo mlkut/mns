@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
-# Differential-check the safe Rust HashWX port against the vendored C oracle.
-# Everything is built and run in a temporary directory; no repository files are
-# compiled by the crate's normal build.
+# Differential-check the safe Rust HashWX port against the upstream C oracle.
+# The upstream source is fetched on demand into a temporary directory, or
+# supplied with HASHWX_SOURCE_DIR. Pass a commit/branch/tag as the first
+# argument (or set HASHWX_UPSTREAM_REF) to test another upstream revision.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mns_dir="$(cd "$script_dir/.." && pwd)"
-vendor_dir="$mns_dir/vendor/hashwx"
+repo_dir="$(cd "$script_dir/.." && pwd)"
+mns_dir="$repo_dir/mns"
 rust_dir="$mns_dir/src/hashwx"
 seeds="${HASHWX_ORACLE_SEEDS:-256}"
+upstream_url="${HASHWX_UPSTREAM_URL:-https://github.com/tevador/hashwx.git}"
+upstream_ref="${1:-${HASHWX_UPSTREAM_REF:-74b567a31276a4c5d7cb232a5b7639467f49f961}}"
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mns-hashwx-oracle.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
+
+if [[ -n "${HASHWX_SOURCE_DIR:-}" ]]; then
+    vendor_dir="$HASHWX_SOURCE_DIR"
+else
+    vendor_dir="$tmp_dir/hashwx-upstream"
+    git clone --quiet "$upstream_url" "$vendor_dir"
+    git -C "$vendor_dir" checkout --quiet "$upstream_ref"
+fi
+if [[ ! -f "$vendor_dir/include/hashwx.h" || ! -f "$vendor_dir/src/program.c" ]]; then
+    echo "error: $vendor_dir is not a HashWX source tree" >&2
+    exit 1
+fi
 
 cc="${CC:-cc}"
 c_dir="$tmp_dir/c"

@@ -25,6 +25,18 @@ The [`mns`](mns/README.md) crate is the library. The CLI is a separate
 unpublished crate, [`mns-cli`](mns-cli/README.md) (`publish = false`), which
 builds the `mns-namegen` binary.
 
+## Development checks
+
+- `scripts/verify-hashwx-oracle.sh` fetches upstream HashWX on demand into a
+  temporary directory and differentially checks the Rust port against the C
+  interpreter and JIT. It defaults to pinned commit
+  `74b567a31276a4c5d7cb232a5b7639467f49f961`; pass another commit, branch, or
+  tag as the first argument (or set `HASHWX_UPSTREAM_REF`) to test a different
+  upstream revision, or set `HASHWX_SOURCE_DIR` to use a local checkout.
+- `scripts/wasm-smoke.sh` builds and mines a known name under Node's
+  WebAssembly runtime.
+- `just test`, `just oracle`, and `just wasm-smoke` wrap these checks.
+
 Design details:
 
 - [Names](design/names.md) — three-word names first (bare or proof-bound),

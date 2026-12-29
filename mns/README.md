@@ -29,11 +29,6 @@ hash rate are zero). On native targets, mining uses available CPU cores
 (capped at 16). Use `--release` for practical mining speed. Proof verification
 performs a single HashWX call.
 
-For development, `mns/scripts/verify-hashwx-oracle.sh` (or `just oracle`)
-differentially checks the Rust port against the vendored C oracle in a
-temporary directory, and `mns/scripts/wasm-smoke.sh` (or `just wasm-smoke`)
-builds and mines a known name under Node's WebAssembly runtime.
-
 Run the CLI from the repository:
 
 ```sh
@@ -154,12 +149,13 @@ OpenTimestamps) or registry for first-publication order.
 ## License
 
 The crate's own code is MIT licensed. The safe Rust HashWX implementation in
-`src/hashwx/mod.rs` and `src/hashwx/tables.rs` is translated from HashWX at
-upstream commit `74b567a31276a4c5d7cb232a5b7639467f49f961` and remains
-LGPL-3.0-or-later; the combined package is therefore
-`MIT AND LGPL-3.0-or-later`. The upstream source and the accompanying
-`COPYING`, `LICENSE`, and `UPSTREAM` metadata files are retained under
-`vendor/hashwx/` for provenance and reference (they are not compiled or
-linked). Because the HashWX-derived Rust code is compiled into binaries,
-distributors should still satisfy the LGPL source/relinking obligations for
-that portion. See the crate's `LICENSE` file for the MIT text.
+`src/hashwx/mod.rs` and `src/hashwx/tables.rs` is translated from HashWX
+(https://github.com/tevador/hashwx) at upstream commit
+`74b567a31276a4c5d7cb232a5b7639467f49f961` and remains LGPL-3.0-or-later;
+the combined package is therefore `MIT AND LGPL-3.0-or-later`. Because the
+HashWX-derived Rust code is compiled into binaries, distributors should still
+satisfy the LGPL source/relinking obligations for that portion. The crate
+ships the upstream LGPL and GPL license texts as
+`LICENSE-LGPL-3.0-or-later` and `LICENSE-GPL-3.0`; see `LICENSE` for the MIT
+text. The repository's oracle script fetches the upstream C source on demand
+rather than vendoring it.

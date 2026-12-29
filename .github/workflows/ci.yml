@@ -33,7 +33,7 @@ jobs:
       - name: Check wasm library with pair-names
         run: cargo check -p mns --target wasm32-unknown-unknown --features pair-names
       - name: wasm smoke test
-        run: mns/scripts/wasm-smoke.sh
+        run: scripts/wasm-smoke.sh
 
   oracle:
     runs-on: ubuntu-latest
@@ -43,4 +43,4 @@ jobs:
       - name: Differential check against vendored HashWX C
         env:
           HASHWX_ORACLE_SEEDS: "256"
-        run: mns/scripts/verify-hashwx-oracle.sh
+        run: scripts/verify-hashwx-oracle.sh

@@ -3,7 +3,8 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mns_dir="$(cd "$script_dir/.." && pwd)"
+repo_dir="$(cd "$script_dir/.." && pwd)"
+mns_dir="$repo_dir/mns"
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mns-wasm-smoke.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
