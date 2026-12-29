@@ -1,13 +1,12 @@
 [package]
-name = "mns-ladder"
+name = "mns-namegen"
 version = "0.1.0"
 edition = "2024"
-description = "CLI for progressively shorter HashWX-backed MNS aliases"
+description = "Generate 3-word MNS names offline from arbitrary input"
 license = "MIT AND LGPL-3.0-or-later"
 
 [dependencies]
 blake3 = "1.8"
-getrandom = "0.2"
 mns = { path = "../mns" }
 
 [build-dependencies]

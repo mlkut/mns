@@ -2959,12 +2959,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "mns-ladder"
+name = "mns-namegen"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "cc",
- "getrandom 0.2.17",
  "mns",
 ]
 
