@@ -39,6 +39,15 @@ pub use pair::PairName;
 const NONCES_PER_SEED: u64 = 463;
 const WORD_COUNT: u8 = 3;
 const K_BITS: u32 = 20;
+const MAX_BATCH: u128 = u128::MAX / NONCES_PER_SEED as u128;
+
+fn batch_nonce_count(batch: u128) -> u64 {
+    if batch == MAX_BATCH {
+        (u128::MAX % NONCES_PER_SEED as u128) as u64 + 1
+    } else {
+        NONCES_PER_SEED
+    }
+}
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod progress_timer {
@@ -114,8 +123,7 @@ pub enum WordCount {
 /// Error returned when a name cannot be generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenerateError {
-    /// Retained for API compatibility; the pure-Rust HashWX implementation
-    /// cannot fail to initialize.
+    /// The HashWX computation could not be completed.
     HashWx,
     /// The full 128-bit search counter was exhausted.
     CounterExhausted,
@@ -124,7 +132,7 @@ pub enum GenerateError {
 impl fmt::Display for GenerateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GenerateError::HashWx => f.write_str("HashWX initialization failed"),
+            GenerateError::HashWx => f.write_str("HashWX computation failed"),
             GenerateError::CounterExhausted => f.write_str("HashWX search counter exhausted"),
         }
     }
@@ -372,19 +380,18 @@ where
 
     let mut hasher = HashWx::new();
     let challenge = challenge(identity);
-    let max_batch = (u128::MAX - (NONCES_PER_SEED as u128 - 1)) / NONCES_PER_SEED as u128;
     let mut timer = progress_timer::Timer::new();
     let mut batch = 0u128;
 
     loop {
-        if batch > max_batch {
+        if batch > MAX_BATCH {
             return Err(GenerateError::CounterExhausted);
         }
         let seed = seed_for_batch(&challenge, batch);
         hasher.set_seed(&seed);
 
         let batch_start = batch * NONCES_PER_SEED as u128;
-        for within in 0..NONCES_PER_SEED {
+        for within in 0..batch_nonce_count(batch) {
             let counter = batch_start + within as u128;
             if attempt_limit.is_some_and(|limit| counter >= limit) {
                 return Err(GenerateError::CounterExhausted);
@@ -431,9 +438,21 @@ struct MiningWindow {
     first_batch: u128,
     functions: Box<[crate::hashwx::HashWxFunction]>,
     target_bits: u32,
+    batch_count: u32,
+    full_batch_tasks: u32,
     total_tasks: u32,
     next_task: std::sync::atomic::AtomicU32,
     earliest_winner: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+fn task_position(task: u32, full_batch_tasks: u32, batch_count: u32) -> (u32, u32) {
+    let nonces_per_seed = NONCES_PER_SEED as u32;
+    if task < full_batch_tasks {
+        (task / nonces_per_seed, task % nonces_per_seed)
+    } else {
+        (batch_count - 1, task - full_batch_tasks)
+    }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
@@ -451,13 +470,15 @@ where
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, mpsc};
 
+    debug_assert!((1..=16).contains(&workers));
+
     std::thread::scope(|scope| -> Result<NameProof, GenerateError> {
-        let (results_tx, results_rx) = mpsc::channel::<Option<(u128, u64, [u8; 32])>>();
         let mut senders = Vec::with_capacity(workers);
+        let mut receivers = Vec::with_capacity(workers);
 
         for _ in 0..workers {
             let (job_tx, job_rx) = mpsc::channel::<Arc<MiningWindow>>();
-            let results_tx = results_tx.clone();
+            let (result_tx, result_rx) = mpsc::channel::<Option<(u128, u64, [u8; 32])>>();
             scope.spawn(move || {
                 let mut scratch = HashWxScratch::new();
                 while let Ok(window) = job_rx.recv() {
@@ -470,9 +491,8 @@ where
                         if task > window.earliest_winner.load(Ordering::Relaxed) {
                             break;
                         }
-                        let nonces_per_seed = NONCES_PER_SEED as u32;
-                        let batch_offset = task / nonces_per_seed;
-                        let within = task % nonces_per_seed;
+                        let (batch_offset, within) =
+                            task_position(task, window.full_batch_tasks, window.batch_count);
                         let function = &window.functions[batch_offset as usize];
                         let counter = (window.first_batch + u128::from(batch_offset))
                             * NONCES_PER_SEED as u128
@@ -485,26 +505,25 @@ where
                             break;
                         }
                     }
-                    if results_tx.send(best).is_err() {
+                    if result_tx.send(best).is_err() {
                         break;
                     }
                 }
             });
             senders.push(job_tx);
+            receivers.push(result_rx);
         }
-        drop(results_tx);
 
         let challenge = challenge(identity);
-        let max_batch = (u128::MAX - (NONCES_PER_SEED as u128 - 1)) / NONCES_PER_SEED as u128;
         let window_batches = (workers as u64) * 8;
         let mut timer = progress_timer::Timer::new();
         let mut first_batch = 0u128;
 
         loop {
-            if first_batch > max_batch {
+            if first_batch > MAX_BATCH {
                 return Err(GenerateError::CounterExhausted);
             }
-            let remaining = max_batch - first_batch + 1;
+            let remaining = MAX_BATCH - first_batch + 1;
             let batch_count = u128::from(window_batches).min(remaining) as u64;
             let functions: Vec<HashWxFunction> = (0..batch_count)
                 .map(|offset| {
@@ -512,12 +531,23 @@ where
                     HashWxFunction::new(&seed_for_batch(&challenge, batch))
                 })
                 .collect();
+            let last_batch = first_batch + u128::from(batch_count - 1);
+            let last_nonce_count = batch_nonce_count(last_batch) as u32;
+            let (full_batch_tasks, total_tasks) = if last_nonce_count == NONCES_PER_SEED as u32 {
+                let total = batch_count as u32 * NONCES_PER_SEED as u32;
+                (total, total)
+            } else {
+                let full = (batch_count as u32 - 1) * NONCES_PER_SEED as u32;
+                (full, full + last_nonce_count)
+            };
             let window = Arc::new(MiningWindow {
                 challenge,
                 first_batch,
                 functions: functions.into_boxed_slice(),
                 target_bits,
-                total_tasks: batch_count as u32 * NONCES_PER_SEED as u32,
+                batch_count: batch_count as u32,
+                full_batch_tasks,
+                total_tasks,
                 next_task: AtomicU32::new(0),
                 earliest_winner: AtomicU32::new(u32::MAX),
             });
@@ -529,8 +559,8 @@ where
             }
 
             let mut best: Option<(u128, u64, [u8; 32])> = None;
-            for _ in 0..workers {
-                let result = results_rx.recv().map_err(|_| GenerateError::HashWx)?;
+            for receiver in &receivers {
+                let result = receiver.recv().map_err(|_| GenerateError::HashWx)?;
                 if let Some(candidate) = result
                     && best.is_none_or(|(counter, _, _)| candidate.0 < counter)
                 {
@@ -782,6 +812,47 @@ mod tests {
                 assert!(leading_zero_bits(&parallel.digest) >= target_bits);
             }
         }
+    }
+
+    #[test]
+    fn counter_space_covers_final_partial_batch() {
+        assert_eq!(batch_nonce_count(0), NONCES_PER_SEED);
+        let last_count = batch_nonce_count(MAX_BATCH);
+        assert_eq!(last_count, (u128::MAX % NONCES_PER_SEED as u128) as u64 + 1);
+        assert!((1..=NONCES_PER_SEED).contains(&last_count));
+        assert_eq!(
+            MAX_BATCH * NONCES_PER_SEED as u128 + u128::from(last_count - 1),
+            u128::MAX
+        );
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+    #[test]
+    fn parallel_task_order_covers_partial_final_batch() {
+        let batch_count = 3u32;
+        let last_count = batch_nonce_count(MAX_BATCH) as u32;
+        let full_batch_tasks = (batch_count - 1) * NONCES_PER_SEED as u32;
+        let total_tasks = full_batch_tasks + last_count;
+        let first_batch = MAX_BATCH - 2;
+        assert!(last_count < NONCES_PER_SEED as u32);
+
+        let mut previous = None;
+        for task in 0..total_tasks {
+            let (batch_offset, within) = task_position(task, full_batch_tasks, batch_count);
+            assert!(batch_offset < batch_count);
+            assert!(u64::from(within) < batch_nonce_count(first_batch + u128::from(batch_offset)));
+            let counter = (first_batch + u128::from(batch_offset)) * NONCES_PER_SEED as u128
+                + u128::from(within);
+            assert_eq!(
+                counter,
+                first_batch * NONCES_PER_SEED as u128 + u128::from(task)
+            );
+            if let Some(previous) = previous {
+                assert_eq!(counter, previous + 1);
+            }
+            previous = Some(counter);
+        }
+        assert_eq!(previous, Some(u128::MAX));
     }
 
     fn bytes_from_hex(text: &str) -> [u8; 32] {
