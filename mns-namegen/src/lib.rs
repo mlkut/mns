@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use mns::{PREFIX_EXTRA_VOWEL, PREFIXES, SUFFIX_EXTRA_VOWEL, SUFFIXES};
 
 pub use avatar::{
-    AvatarError, name_value, render_avatar_svg, render_avatar_svg_with_color,
+    AvatarError, avatar_value, name_value, render_avatar_svg, render_avatar_svg_with_color,
     render_avatar_terminal,
 };
 

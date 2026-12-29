@@ -23,7 +23,9 @@ let name = mns_namegen::generate_name(b"hello")?;
 ```
 
 Avatars are derived from the name's 72-bit value as a 13×12 mirrored disc (see
-[`design/trio-avatars.md`](../design/trio-avatars.md)):
+[`design/trio-avatars.md`](../design/trio-avatars.md)). Before drawing, the
+name value `W` is passed through a public invertible 72×72 mixing matrix, so
+one-character name typos change many avatar cells:
 
 ```rust
 // SVG using currentColor by default:
@@ -32,6 +34,9 @@ let svg = mns_namegen::render_avatar_svg(&name)?;
 let colored_svg = mns_namegen::render_avatar_svg_with_color(&name, "#4b6cff")?;
 // Compact terminal rendering:
 let terminal_avatar = mns_namegen::render_avatar_terminal(&name)?;
+// Raw name value (for name codec purposes) and mixed avatar input:
+let raw_value = mns_namegen::name_value(&name)?;
+let avatar_input = mns_namegen::avatar_value(&name)?;
 ```
 
 `render_avatar_svg` uses `currentColor` so it inherits CSS colour;
@@ -53,7 +58,7 @@ MNS blockchain path.
 ## Protocol
 
 - Name: three MNS words, 72 bits.
-- Avatar: 13×12 mirrored disc from the 72-bit value.
+- Avatar: 13×12 mirrored disc from the mixed 72-bit value `V = A·W`.
 - Work: `K=20` leading zero bits, expected `2^20` HashWX calls.
 - HashWX function generation is rotated every 463 attempts.
 - A full 128-bit counter and a 256-bit BLAKE3 digest are used.
