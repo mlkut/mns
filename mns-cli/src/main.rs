@@ -1,5 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, IsTerminal, Read, Write};
+use std::time::Instant;
 
 use mns::{
     AvatarError, GenerateProgress, PairName, WordCount, generate_name, generate_name_with_progress,
@@ -173,6 +174,7 @@ fn main() {
                 eprintln!("error: --words 2 takes --ordinal, not TEXT\n\n{USAGE}");
                 std::process::exit(2);
             }
+            let started = Instant::now();
             let name = match PairName::from_ordinal(ordinal) {
                 Ok(name) => name,
                 Err(error) => {
@@ -180,6 +182,10 @@ fn main() {
                     std::process::exit(1);
                 }
             };
+            eprintln!(
+                "Name generation took {:.3}s",
+                started.elapsed().as_secs_f64()
+            );
             emit_name(&name.to_string(), avatar_destination, || {
                 Ok(render_pair_terminal_card(&name))
             });
@@ -195,6 +201,7 @@ fn main() {
                 eprintln!("Searching for a three-word name (expected ~1,048,576 HashWX calls)...");
             }
 
+            let started = Instant::now();
             let result = if progress_enabled {
                 let mut frame = 0usize;
                 let result = generate_name_with_progress(&input, |progress| {
@@ -206,9 +213,13 @@ fn main() {
             } else {
                 generate_name(&input)
             };
+            let elapsed = started.elapsed();
 
             match result {
-                Ok(name) => emit_name(&name, avatar_destination, || render_terminal_card(&name)),
+                Ok(name) => {
+                    eprintln!("Name generation took {:.3}s", elapsed.as_secs_f64());
+                    emit_name(&name, avatar_destination, || render_terminal_card(&name));
+                }
                 Err(error) => {
                     eprintln!("error: {error}");
                     std::process::exit(1);
