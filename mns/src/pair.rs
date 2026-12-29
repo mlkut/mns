@@ -1,65 +1,55 @@
+//! Optional two-word names derived from allocator-assigned ordinals.
+//!
+//! Two-word names are a smaller compatibility/extension codec (48 bits, with a
+//! `2^40` ordinal cap). They are not the default offchain name format; callers
+//! that use them are responsible for assigning unique ordinals and enforcing
+//! the cap.
+
 use std::{fmt::Display, str::FromStr};
 
 // The curated 3-letter CVC piece pools, the extra-vowel sets and the decode
 // LUTs live in crate::luts (frozen — see design/names.md for how they were
 // chosen; there is no generator). A word is <prefix><mid-vowel><suffix><end-vowel>.
 use crate::luts::{
-    PREFIXES, SUFFIXES, PREFIX_EXTRA_VOWEL, SUFFIX_EXTRA_VOWEL, SLOT_MASK,
-    PREFIX_LUT, SUFFIX_LUT,
+    PREFIX_EXTRA_VOWEL, PREFIX_LUT, PREFIXES, SLOT_MASK, SUFFIX_EXTRA_VOWEL, SUFFIX_LUT, SUFFIXES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Name(u64);
+pub struct PairName(u64);
 
-impl Name {
-    /// Maximum number of names that will ever exist (2^40 ≈ 1 trillion).
-    /// Registration is capped here — in the code, not just the contract.
+impl PairName {
+    /// Maximum number of pair-name ordinals (`2^40`, about one trillion).
+    ///
+    /// This bounds the codec's ordinal space; an allocator using pair names
+    /// should assign ordinals in `0..MAX_ORDINALS`.
     pub const MAX_ORDINALS: u64 = 1 << 40;
 
-    /// Creates a unique Name from the ordinal of on-chain registration.
+    /// Creates a pair name from an allocator-assigned ordinal.
     ///
-    /// Ordinals are capped at [`MAX_ORDINALS`](Self::MAX_ORDINALS): a name
-    /// cannot be produced for an ordinal at or beyond the cap — this returns
-    /// an error rather than silently mapping onto another ordinal's name.
+    /// Ordinals are capped at [`MAX_ORDINALS`](Self::MAX_ORDINALS): an ordinal
+    /// at or beyond the cap returns an error rather than silently mapping onto
+    /// another ordinal's name.
     pub fn from_ordinal(ordinal: u64) -> Result<Self, &'static str> {
         if ordinal >= Self::MAX_ORDINALS {
-            return Err("ordinal at or beyond the 2^40 name cap");
+            return Err("ordinal at or beyond the 2^40 pair-name cap");
         }
         Ok(Self(permute_ordinal(ordinal)))
     }
 
-    /// Recovers the ordinal used to create this Name (inverse of `from_ordinal`).
+    /// Recovers the ordinal used to create this pair name (inverse of `from_ordinal`).
     pub fn to_ordinal(&self) -> u64 {
         unpermute_ordinal(self.0)
     }
 
-    /// The internal 48-bit permuted value used for wire encoding and name display.
+    /// The internal 48-bit permuted value used for name display and the pair avatar.
     pub fn as_u64(&self) -> u64 {
         self.0
     }
 
-    /// Reconstruct a [`Name`] from its internal 48-bit value (the same value
-    /// returned by [`Name::as_u64`]).
+    /// Reconstruct a [`PairName`] from its internal 48-bit value (the same value
+    /// returned by [`PairName::as_u64`]).
     pub fn from_raw(val: u64) -> Self {
-        Name(val & MASK_48)
-    }
-
-    /// Encode the internal 48-bit value as 6 bytes (big-endian) for wire format.
-    pub fn to_wire_bytes(&self) -> [u8; 6] {
-        let be = self.0.to_be_bytes();
-        [be[2], be[3], be[4], be[5], be[6], be[7]]
-    }
-
-    /// Decode a [`Name`] from 6 wire-format bytes (big-endian, 48 bits).
-    pub fn from_wire_bytes(wire: &[u8; 6]) -> Self {
-        let mut buf = [0u8; 8];
-        buf[2..8].copy_from_slice(wire);
-        Name(u64::from_be_bytes(buf))
-    }
-
-    /// Returns the canonical zone domain for this Name.
-    pub fn canonical_domain(&self) -> String {
-        format!("{}.mns.alt", self.encode())
+        PairName(val & MASK_48)
     }
 
     pub(crate) fn encode(&self) -> String {
@@ -70,44 +60,26 @@ impl Name {
         encode_word(val & MASK_24, &mut result);
         result
     }
-
 }
 
-impl Display for Name {
+impl Display for PairName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.encode())
     }
 }
 
-impl FromStr for Name {
+impl FromStr for PairName {
     type Err = &'static str;
 
-    /// Parse a [`Name`] from a string.
-    ///
-    /// Accepts a bare name (`mafojefo-logivada`), a DNS label
-    /// (`mafojefo-logivada.mns.alt`), or any string containing the
-    /// `XXXXXXXX-XXXXXXXX` pattern. When multiple patterns are present the
-    /// **rightmost** match (the domain apex) is returned.
+    /// Parse a bare two-word name (`mafojefo-logivada`).
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         if !s.is_ascii() {
             return Err("name must be ASCII");
         }
-
-        if s.len() == 17 && s.as_bytes()[8] == b'-' {
-            return Ok(Name(decode(s)?));
+        if s.len() != 17 || s.as_bytes()[8] != b'-' {
+            return Err("name must be 17 characters in the form XXXXXXXX-XXXXXXXX");
         }
-
-        let bytes = s.as_bytes();
-        for start in (0..bytes.len().saturating_sub(16)).rev() {
-            if bytes[start + 8] == b'-' {
-                let candidate =
-                    std::str::from_utf8(&bytes[start..start + 17]).map_err(|_| "invalid UTF-8")?;
-                if let Ok(val) = decode(candidate) {
-                    return Ok(Name(val));
-                }
-            }
-        }
-        Err("could not find a valid mns name in the string")
+        Ok(PairName(decode(s)?))
     }
 }
 
@@ -117,7 +89,7 @@ const MASK_48: u64 = 0xFFFF_FFFF_FFFF;
 /// 24-bit odd round keys for the permutation's Feistel network.
 ///
 /// Derived from 24-bit windows of the golden-ratio constant `0x9E3779B97F4A7C15`,
-/// forced odd. Fixed forever — every client must agree. Keys must stay **odd**
+/// forced odd. Fixed forever — every implementation must agree. Keys must stay **odd**
 /// (see
 /// [`round_f`]); changing them, the round count, or the round function is a
 /// breaking change (regenerate the golden vectors and `design/names.md`).
@@ -143,7 +115,7 @@ fn round_f(val: u64, r: u64) -> u64 {
 /// collide and the inverse ([`unpermute_ordinal`]) is trivial. Uniformity of
 /// the early ordinals is checked by `test_permutation_linear_bias_is_noise`
 /// and `test_permutation_slot_uniformity`. Keep the mapping stable once it
-/// ships. Not a security primitive: [`Name::to_ordinal`] and these keys are
+/// ships. Not a security primitive: [`PairName::to_ordinal`] and these keys are
 /// public, so every name is reversible to its ordinal by design.
 pub(crate) fn permute_ordinal(x: u64) -> u64 {
     // Offset by one to avoid permuting 0 to 0.
@@ -282,7 +254,7 @@ mod tests {
     #[test]
     fn test_name_length_and_format() {
         for ordinal in [0u64, 1, 42, 1_000_000, 1_099_511_627_775] {
-            let name = Name::from_ordinal(ordinal).unwrap().to_string();
+            let name = PairName::from_ordinal(ordinal).unwrap().to_string();
             assert_eq!(name.len(), 17, "name '{name}' should be 17 chars");
             assert_eq!(&name[8..9], "-", "dash should be at position 8 in '{name}'");
         }
@@ -291,7 +263,7 @@ mod tests {
     #[test]
     fn test_ordinal_roundtrip() {
         for ordinal in [0u64, 1, 2, 42, 255, 1_000, 1_000_000, 1_099_511_627_775] {
-            let name = Name::from_ordinal(ordinal).unwrap();
+            let name = PairName::from_ordinal(ordinal).unwrap();
             assert_eq!(
                 name.to_ordinal(),
                 ordinal,
@@ -302,8 +274,8 @@ mod tests {
 
     #[test]
     fn test_permutation_linear_bias_is_noise() {
-        // The early ordinals (what actually gets registered) must be spread as
-        // if by a random permutation. A cheap, strong sieve is the maximum
+        // The early ordinals must be spread as if by a random permutation. A
+        // cheap, strong sieve is the maximum
         // single-bit linear bias between any output bit and any input bit over
         // the first 2^16 ordinals — ideal (pure noise across the 48x48 tests)
         // is ~0.008 max. The 0.010 bound is ~1.25x that, and the current odd
@@ -415,9 +387,9 @@ mod tests {
     #[test]
     fn test_string_roundtrip() {
         for ordinal in [0u64, 1, 42, 1_000_000, 1_099_511_627_775] {
-            let name = Name::from_ordinal(ordinal).unwrap();
+            let name = PairName::from_ordinal(ordinal).unwrap();
             let encoded = name.to_string();
-            let decoded: Name = encoded.parse().expect("parse failed");
+            let decoded: PairName = encoded.parse().expect("parse failed");
             assert_eq!(
                 name, decoded,
                 "string roundtrip failed for ordinal {ordinal}: '{encoded}'"
@@ -437,7 +409,7 @@ mod tests {
             (1_099_511_627_775, "kadijiko-sazolija"),
         ];
         for &(ordinal, expected) in cases {
-            let actual = Name::from_ordinal(ordinal).unwrap().to_string();
+            let actual = PairName::from_ordinal(ordinal).unwrap().to_string();
             assert_eq!(
                 actual, expected,
                 "regression failure for ordinal {ordinal}: got '{actual}', expected '{expected}'"
@@ -449,7 +421,7 @@ mod tests {
     #[ignore]
     fn check_names_for_ordinals() {
         for ordinal in 0..=6_u64 {
-            let name = Name::from_ordinal(ordinal).unwrap();
+            let name = PairName::from_ordinal(ordinal).unwrap();
             println!("{ordinal:>4}: {name}");
             // println!("{}", name.render_avatar_svg());
         }
@@ -465,7 +437,7 @@ mod tests {
         let num_chunks = count.div_ceil(chunk_size);
 
         let chunk_heads: Vec<u64> = (0..num_chunks)
-            .map(|c| Name::from_ordinal(c * chunk_size).unwrap().as_u64())
+            .map(|c| PairName::from_ordinal(c * chunk_size).unwrap().as_u64())
             .collect();
 
         let results: Vec<(Vec<u64>, u64)> = (0..num_chunks)
@@ -475,10 +447,10 @@ mod tests {
                 let end = (start + chunk_size).min(count);
                 let mut values = Vec::with_capacity((end - start) as usize);
                 let mut bit_diff: u64 = 0;
-                let mut prev = Name::from_ordinal(start).unwrap().as_u64();
+                let mut prev = PairName::from_ordinal(start).unwrap().as_u64();
                 values.push(prev);
                 for ordinal in (start + 1)..end {
-                    let v = Name::from_ordinal(ordinal).unwrap().as_u64();
+                    let v = PairName::from_ordinal(ordinal).unwrap().as_u64();
                     bit_diff += (v ^ prev).count_ones() as u64;
                     prev = v;
                     values.push(v);
@@ -518,64 +490,34 @@ mod tests {
     #[test]
     fn test_ordinal_cap() {
         // the maximum valid ordinal works and round-trips
-        let name = Name::from_ordinal(Name::MAX_ORDINALS - 1).unwrap();
-        assert_eq!(name.to_ordinal(), Name::MAX_ORDINALS - 1);
+        let name = PairName::from_ordinal(PairName::MAX_ORDINALS - 1).unwrap();
+        assert_eq!(name.to_ordinal(), PairName::MAX_ORDINALS - 1);
         assert_eq!(name.to_string(), "kadijiko-sazolija");
     }
 
     #[test]
     fn test_ordinal_over_cap_errors() {
-        assert!(Name::from_ordinal(Name::MAX_ORDINALS).is_err());
-        assert!(Name::from_ordinal(u64::MAX).is_err());
-    }
-
-    #[test]
-    fn test_from_str_first_label() {
-        // A full DNS name — should pick the rightmost (apex) label.
-        let s = "sub-label.foo.mafojefo-logivada.mns.alt";
-        let name: Name = s.parse().expect("parse DNS name");
-        assert_eq!(name.to_string(), "mafojefo-logivada");
+        assert!(PairName::from_ordinal(PairName::MAX_ORDINALS).is_err());
+        assert!(PairName::from_ordinal(u64::MAX).is_err());
     }
 
     #[test]
     fn test_from_str_only_name() {
-        let name: Name = "mafojefo-logivada".parse().unwrap();
+        let name: PairName = "mafojefo-logivada".parse().unwrap();
         assert_eq!(name.to_string(), "mafojefo-logivada");
     }
 
     #[test]
-    fn test_from_str_url_name() {
-        let name: Name = "https://mafojefo-logivada.mns.mlkut.org".parse().unwrap();
-        assert_eq!(name.to_string(), "mafojefo-logivada");
-    }
-
-    #[test]
-    fn test_from_str_no_suffix_fails() {
-        assert!("example.com".parse::<Name>().is_err());
-        assert!("foo.bar.baz".parse::<Name>().is_err());
-    }
-
-    #[test]
-    fn test_from_str_trailing_dot() {
-        // FQDN with trailing dot
-        let s = "mafojefo-logivada.";
-        let name: Name = s.parse().expect("parse FQDN");
-        assert_eq!(name.to_string(), "mafojefo-logivada");
-    }
-
-    #[test]
-    fn test_from_str_dash_prefix() {
-        // A subdomain containing a dash before the apex
-        let s = "https://sub-mid.mafojefo-logivada.mns.alt";
-        let name: Name = s.parse().expect("parse with subdomain containing dash");
-        assert_eq!(name.to_string(), "mafojefo-logivada");
-    }
-
-    #[test]
-    fn test_from_str_rejects_malformed_hyphen() {
-        // Hyphen at wrong position
-        assert!("mafojefo-logivada".parse::<Name>().is_ok()); // correct
-        assert!("mafoj-efologivada".parse::<Name>().is_err()); // wrong hyphen pos
+    fn test_from_str_rejects_non_bare_names() {
+        for bad in [
+            "example.com",
+            "mafojefo-logivada.example",
+            "https://example.test/mafojefo-logivada",
+            "mafojefo-logivada.",
+            "mafoj-efologivada",
+        ] {
+            assert!(bad.parse::<PairName>().is_err(), "{bad:?}");
+        }
     }
 }
 
@@ -587,15 +529,15 @@ mod proptests {
     proptest! {
         #[test]
         fn prop_string_roundtrip(ordinal in 0u64..1_099_511_627_775u64) {
-            let name = Name::from_ordinal(ordinal).unwrap();
+            let name = PairName::from_ordinal(ordinal).unwrap();
             let encoded = name.to_string();
-            let decoded: Name = encoded.parse().unwrap();
+            let decoded: PairName = encoded.parse().unwrap();
             prop_assert_eq!(name, decoded);
         }
 
         #[test]
         fn prop_ordinal_roundtrip(ordinal in 0u64..1_099_511_627_775u64) {
-            let name = Name::from_ordinal(ordinal).unwrap();
+            let name = PairName::from_ordinal(ordinal).unwrap();
             prop_assert_eq!(ordinal, name.to_ordinal());
         }
     }

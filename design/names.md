@@ -1,15 +1,19 @@
 # Names
 
-Names are the human labels for mns addresses. This page covers **two-word
-names**, the names registered on the MNS blockchain: each is two words joined
-by a dash, e.g. `mafojefo-logivada`. Three-word names generated locally by
-`mns-namegen` use 72-bit trio avatars — see
-[trio-avatars.md](./trio-avatars.md).
+MNS names are human-readable labels made from two frozen pools of short
+syllable pieces.
 
-## What a name looks like
+The default scheme is **three-word names**, 72 bits in length, generated
+offline from arbitrary input with a HashWX proof-of-work. Two-word names are an
+optional extension: 48-bit names derived from allocator-assigned ordinals,
+intended to be paired with an allocator (such as a blockchain registry) that
+can safely rate-limit and assign unique ordinals.
 
-Every two-word name is **17 characters** (two 8-letter words, dash between
-them). A word is built from two 3-letter pieces plus two fixed vowels:
+## Three-word names (default)
+
+A three-word name is three 8-letter words joined by dashes, e.g.
+`negunihu-powanajo-himojajy`, for **26 characters** total. Every word is built
+from two 3-letter pieces plus two fixed vowels:
 
 ```
 prefix + mid-vowel + suffix + end-vowel
@@ -24,11 +28,108 @@ vowel. The vowels are squeezed in deliberately — `e` is left out because a
 silent/weak `e` makes the word stumble (`wofe`-style breaks) and every word
 closes cleanly.
 
+### How a three-word name is generated
+
+The crate hashes arbitrary input bytes with BLAKE3, mines a HashWX proof whose
+domain-separated BLAKE3 digest has `K=20` leading zero bits, and derives the
+72-bit name as the first 72 bits of a domain-separated BLAKE3 hash of the
+winning proof digest. The name is then split into three 24-bit words.
+
+- The same input always produces the same three-word name.
+- Mining takes about `2^20` HashWX calls on average.
+- There is no ordinal registration cap and no `2^40` limit: every 72-bit value
+  is a valid three-word string, so all **`2^72` ≈ 4.7×10²¹** values are
+  available.
+- The proof-of-work is a local rate limit for producing names; it is not a
+  guarantee of ASIC resistance and does not prove ownership or global
+  uniqueness.
+
+No registry is needed to produce or display a three-word name. Two independent
+generators can produce the same name by chance, but with a 72-bit space the
+birthday collision probability is negligible at realistic scales (about
+`N² / 2^73`; roughly one in ten billion for a million names). The scheme is a
+deterministic naming and visual-identity tool, not an ownership proof.
+
+Three-word names use 72-bit avatars — see [avatars.md](./avatars.md).
+
+## Two-word names (optional extension)
+
+A two-word name is two 8-letter words joined by a dash, e.g.
+`mafojefo-logivada`, for **17 characters** total. It is available behind the
+non-default `pair-names` Cargo feature. It uses the same word building blocks
+and frozen piece lists as a three-word name, but has a 48-bit internal value
+and only uses ordinals in `0..2^40` (**~1.1 trillion** names) through its
+ordinal codec.
+
+Two-word names are intended as an extension for an allocator that assigns
+unique ordinals in order and rate-limits how quickly they are handed out. The
+Solidity contract in [`contracts/`](../contracts/README.md) is research for one
+possible rate-limited allocator; it is not required by the Rust crate.
+
+### How an ordinal becomes a two-word name
+
+The allocator hands out ordinals in order. To keep small numbers from being
+special and worth squatting (`1`, `42`), the ordinal is scrambled with a fixed
+48-bit Feistel permutation and then split into two 24-bit halves; each half
+picks a prefix, a vowel, a suffix, and a vowel:
+
+```
+ordinal 0   → mafojefo-logivada
+ordinal 1   → bugofema-fatagipa
+ordinal 42  → wubizuko-mabakasa
+```
+
+The scrambling is one-to-one: every ordinal in the cap yields a different
+name, and any two-word name can be turned back into its ordinal. The codec
+only accepts ordinals below `2^40`, even though the internal value is 48 bits;
+only `1/256` of the 48-bit values are reachable through the ordinal codec.
+
+### Lookalikes and the allocator cap
+
+Every name that's just a few characters off from yours is known up-front from
+the frozen pool tables, so we can reverse each to its ordinal and see where it
+would fall in the allocator's sequence. For `mafojefo-logivada`:
+
+| how close | first such name | first ordinal | in the `2^40` cap? |
+|---|---:|---:|---|
+| 3 characters | `mafojemo-lonivaja` | 61,334,793 | yes |
+| 2 characters | `fafojefo-zogivada` | 28,447,665,756 | yes |
+| 1 character | `majojefo-logivada` | 1,465,657,709,275 | never — beyond the cap |
+
+With a sequentially assigning allocator, closer lookalikes appear at later
+ordinal positions, and a 1-character lookalike is beyond the cap entirely. An
+allocator that also rate-limits how fast ordinals can be claimed makes those
+positions expensive to reach. Pair avatars provide a visual check for
+two-word names — see [pair-avatars.md](./pair-avatars.md).
+
+### Why not generate two-word names offchain?
+
+Encoding an arbitrary ordinal is deterministic and easy offline, but **the
+current two-word scheme is not safe as a standalone offchain naming scheme**:
+
+- The ordinal codec only spans `2^40` names. Picking random ordinals gives a
+  birthday collision probability of about **36–39% at roughly one million
+  names**, because `N² / (2·2^40)` is already around `0.5`.
+- Even using arbitrary 48-bit values outside the ordinal codec would only
+  give a `2^48` space; the collision probability reaches about 39% around
+  16.8 million names (`2^24`).
+- Without a shared allocator, two people can independently generate the same
+  ordinal/name, and there is no way to decide who owns it. A cheap generator
+  also lets someone grind for preferred strings or pair avatars.
+- Adding proof-of-work would make grinding more expensive but would not fix
+  the smaller name space or the lack of a unique allocation order.
+
+So the design treats two-word names as an **optional extension** for a
+rate-limited allocator. Offchain users can still call `PairName::from_ordinal`
+for compatibility or local use, but they must supply unique ordinals
+themselves and accept that duplicates are possible. The default standalone
+scheme is the three-word 72-bit name.
+
 ## The two fixed piece lists
 
 There are two frozen lists of **1,024 pieces each** — one for the prefix slot,
-one for the suffix slot. Every client ships and uses the same lists (they live
-in `mns::luts`, together with the code that looks pieces up). Nothing is
+one for the suffix slot. The crate ships and uses the same lists (they live in
+`mns/src/luts.rs`, together with the code that looks pieces up). Nothing is
 generated at run time and nothing is generated later: the lists are fixed.
 
 Pieces are 3 letters, built like **CVC** from:
@@ -49,76 +150,25 @@ expansions were ranked by how naturally the whole word flows in Spanish /
 Italian / Portuguese / Catalan. Then the result was checked by blind testers
 (name taste, not objective fact) — more on that at the bottom.
 
-## How many names exist
-
-- **Full space:** ~**281 trillion** possible names.
-- **Registration cap:** ~**1 trillion** names (regardless of the space).
-
-## What to expect, in numbers
-
-- **A name built from the same piece twice**, like `wapuhiva-zazozaza` (the
-  piece `zaz` appears in both halves of one word), happens about **1 in every
-  844 names** — roughly **1,184 per million** names, or **~1.3 billion** of the
-  trillion names that can ever exist. It reads like a mild rhyme, it's
-  harmless, and it's a deliberate trade-off (the two lists share 621 pieces so
-  the name space can stay full).
-- **A lookalike** — a registered name that's one character off from yours —
-  is the real phishing risk, so it's measured in *time* and *distance*, not
-  just chances: see the lookalike table below.
-
-## Lookalikes: how long you're safe
-
-Every name that's just a few characters off from yours is known up-front (it's
-in the frozen pool tables), so we can reverse each to its registration ordinal
-and say exactly when the first lookalike could exist. For `mafojefo-logivada`:
-
-| how close | first such name | first ordinal | ~time at the rate limit |
-|---|---:|---:|---|
-| 3 characters | `mafojemo-lonivaja` | 61,334,793 | ~3 years |
-| 2 characters | `fafojefo-zogivada` | 28,447,665,756 | ~1,200 years |
-| 1 character | `majojefo-logivada` | 1,465,657,709,275 | never — beyond the cap |
-
-A 1-character lookalike is expected only after ~2.2 trillion registrations —
-more than the 1-trillion cap ever allows — so in practice your name never has
-one. Even at the full cap, only ~36% of names sit within one character of another.
-Pair avatars add a similar visual check for two-word names — see
-[avatars.md](./avatars.md). For three-word names, see
-[trio-avatars.md](./trio-avatars.md).
-
-## How an ordinal becomes a name
-
-Registration hands out numbers (ordinals) in order. To keep small numbers from
-being special and worth squatting (`1`, `42`), the ordinal is scrambled with a
-fixed 48-bit permutation and then split into two 24-bit halves; each half picks
-a prefix, a vowel, a suffix, and a vowel:
-
-```
-ordinal 0   → mafojefo-logivada
-ordinal 1   → bugofema-fatagipa
-ordinal 42  → wubizuko-mabakasa
-```
-
-The scrambling is one-to-one: every ordinal yields a different name, and any
-name can be turned back into its ordinal.
-
 ## Design goals, in one line each
 
-- **Fair** — every name has the same shape, and no small ordinal looks special;
-  permuting makes names interchangeable (like hashes), so there is nothing to
-  hoard.
 - **Readable** — open syllables, always ends in a vowel, no tricky letters.
 - **Safe** — banned 3-letter strings (`fuk`, `sik`, `jod`, …) are excluded, and
   profanity that can *form* inside a word (e.g. `fak` in `lofakin`) was
   measured while picking the lists.
-- **Phishing resistant** — see the lookalike numbers above.
+- **Fair** — for the ordinal-based extension, every name has the same shape and
+  the fixed permutation makes small ordinals look unremarkable.
+- **Phishing resistant** — visible lookalikes are understood up front, and
+  avatars add a separate visual check.
 
 ## Why the lists overlap (the one compromise)
 
 A repeated-piece word like `zazozaza` exists only because the prefix and
 suffix lists are not fully separate: **621 of the 1,024** prefix pieces are
-also usable as suffixes. That overlap is the price of keeping the full
-~281-trillion space. The only way to make repeats impossible is 512-piece
-lists, which gives **2^44 ≈ 17.6 trillion** names — 16× smaller.
+also usable as suffixes. That overlap is the price of keeping the full name
+space. The only way to make repeats impossible is 512-piece lists, which would
+give a smaller space (and for two-word names `2^44 ≈ 17.6 trillion` values,
+though the ordinal codec only uses `2^40` of them anyway).
 
 ## How the lists were picked (for the record)
 

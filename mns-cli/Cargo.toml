@@ -1,0 +1,13 @@
+[package]
+name = "mns-cli"
+version = "0.1.0"
+edition = "2024"
+description = "Command-line generator for MNS names and avatars"
+publish = false
+
+[[bin]]
+name = "mns-namegen"
+path = "src/main.rs"
+
+[dependencies]
+mns = { path = "../mns", features = ["pair-names"] }
