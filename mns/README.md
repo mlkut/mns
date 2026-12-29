@@ -62,6 +62,20 @@ three-word name.
 let name = mns::generate_name(b"hello")?;
 ```
 
+Control mining parallelism explicitly when embedding the library (defaults to
+available parallelism capped at 16; `wasm32` is always sequential):
+
+```rust
+use mns::{GenerateOptions, generate_name_with_options};
+
+let sequential =
+    generate_name_with_options(b"hello", GenerateOptions::sequential())?;
+let two_workers = generate_name_with_options(
+    b"hello",
+    GenerateOptions::default().with_max_workers(2),
+)?;
+```
+
 Proof-bound workflow (the document can contain public signing keys):
 
 ```rust

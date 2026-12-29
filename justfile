@@ -15,3 +15,7 @@ oracle:
 # Build and mine a known name in wasm32 under Node
 wasm-smoke:
     scripts/wasm-smoke.sh
+
+# Run the HashWX and mining benchmarks
+bench:
+    scripts/bench-hashwx.sh

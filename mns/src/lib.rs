@@ -153,11 +153,46 @@ pub struct GenerateProgress {
     pub hashes_per_sec: f64,
 }
 
+/// Options controlling how a three-word name is mined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GenerateOptions {
+    /// Maximum number of mining worker threads.
+    ///
+    /// `None` uses the available parallelism, capped at 16. `Some(1)` forces
+    /// sequential mining. Values above 16 are capped at 16, and `Some(0)` is
+    /// treated as `Some(1)`. Parallel mining is only used on targets with
+    /// threads and 32-bit atomics; `wasm32` always mines sequentially.
+    pub max_workers: Option<usize>,
+}
+
+impl GenerateOptions {
+    /// Use sequential mining on the current thread.
+    pub const fn sequential() -> Self {
+        Self {
+            max_workers: Some(1),
+        }
+    }
+
+    /// Set the maximum number of mining worker threads.
+    pub const fn with_max_workers(mut self, max_workers: usize) -> Self {
+        self.max_workers = Some(max_workers);
+        self
+    }
+}
+
 /// Generate a deterministic 3-word MNS name from arbitrary input bytes.
 ///
 /// The input is hashed with BLAKE3. The expected work is `2^20` HashWX calls.
 pub fn generate_name(input: &[u8]) -> Result<String, GenerateError> {
-    generate_name_with_proof(input).map(|(name, _)| name)
+    generate_name_with_options(input, GenerateOptions::default())
+}
+
+/// Generate a deterministic three-word name with explicit mining options.
+pub fn generate_name_with_options(
+    input: &[u8],
+    options: GenerateOptions,
+) -> Result<String, GenerateError> {
+    generate_name_with_proof_and_options(input, options).map(|(name, _)| name)
 }
 
 /// Generate a deterministic three-word name and return the proof (counter and
@@ -167,8 +202,24 @@ pub fn generate_name(input: &[u8]) -> Result<String, GenerateError> {
 /// verify that the name was derived from that document with
 /// [`verify_name_proof`].
 pub fn generate_name_with_proof(input: &[u8]) -> Result<(String, NameProof), GenerateError> {
+    generate_name_with_proof_and_options(input, GenerateOptions::default())
+}
+
+/// Generate a deterministic three-word name and proof with explicit mining
+/// options.
+pub fn generate_name_with_proof_and_options(
+    input: &[u8],
+    options: GenerateOptions,
+) -> Result<(String, NameProof), GenerateError> {
     let identity = identity_from_input(input);
-    let proof = mine_proof(&identity, |_| {})?;
+    let proof = mine_proof_with_options(
+        &identity,
+        |_| {},
+        K_BITS,
+        None,
+        Duration::from_millis(100),
+        options,
+    )?;
     let name = name_for_proof(&proof);
     Ok((name, proof))
 }
@@ -178,8 +229,27 @@ pub fn generate_name_with_progress<F>(input: &[u8], on_progress: F) -> Result<St
 where
     F: FnMut(GenerateProgress),
 {
+    generate_name_with_progress_and_options(input, on_progress, GenerateOptions::default())
+}
+
+/// Generate a name with live progress and explicit mining options.
+pub fn generate_name_with_progress_and_options<F>(
+    input: &[u8],
+    on_progress: F,
+    options: GenerateOptions,
+) -> Result<String, GenerateError>
+where
+    F: FnMut(GenerateProgress),
+{
     let identity = identity_from_input(input);
-    let proof = mine_proof(&identity, on_progress)?;
+    let proof = mine_proof_with_options(
+        &identity,
+        on_progress,
+        K_BITS,
+        None,
+        Duration::from_millis(100),
+        options,
+    )?;
     Ok(name_for_proof(&proof))
 }
 
@@ -260,13 +330,33 @@ fn seed_for_batch(challenge: &[u8; 32], batch: u128) -> [u8; 32] {
     ])
 }
 
+const POW_RESULT_DOMAIN: &[u8; 32] = b"mns-namegen/pow/hashwx-result/v1";
+
+struct PowDigest {
+    prefix: [u8; 64],
+}
+
+impl PowDigest {
+    fn new(challenge: &[u8; 32]) -> Self {
+        let mut prefix = [0u8; 64];
+        prefix[..32].copy_from_slice(POW_RESULT_DOMAIN);
+        prefix[32..].copy_from_slice(challenge);
+        Self { prefix }
+    }
+
+    #[inline(always)]
+    fn digest(&self, counter: u128, hashwx_hash: u64) -> [u8; 32] {
+        let mut input = [0u8; 88];
+        input[..64].copy_from_slice(&self.prefix);
+        input[64..80].copy_from_slice(&counter.to_be_bytes());
+        input[80..88].copy_from_slice(&hashwx_hash.to_be_bytes());
+        *blake3::hash(&input).as_bytes()
+    }
+}
+
+#[cfg(test)]
 fn pow_digest(challenge: &[u8; 32], counter: u128, hashwx_hash: u64) -> [u8; 32] {
-    blake3_parts(&[
-        b"mns-namegen/pow/hashwx-result/v1",
-        challenge,
-        &counter.to_be_bytes(),
-        &hashwx_hash.to_be_bytes(),
-    ])
+    PowDigest::new(challenge).digest(counter, hashwx_hash)
 }
 
 fn name_from_digest(digest: &[u8; 32]) -> String {
@@ -321,11 +411,12 @@ fn recompute_counter(identity: &[u8; 32], counter: u128) -> (u64, [u8; 32]) {
     let batch = counter / NONCES_PER_SEED as u128;
     let within = (counter % NONCES_PER_SEED as u128) as u64;
     let challenge = challenge(identity);
+    let pow = PowDigest::new(&challenge);
     let seed = seed_for_batch(&challenge, batch);
     let mut hasher = HashWx::new();
     hasher.set_seed(&seed);
     let raw = hasher.hash(within);
-    (raw, pow_digest(&challenge, counter, raw))
+    (raw, pow.digest(counter, raw))
 }
 
 #[cfg(test)]
@@ -337,22 +428,10 @@ fn verify_proof(identity: &[u8; 32], proof: &NameProof) -> bool {
     raw == proof.hashwx_hash && digest == proof.digest
 }
 
-fn mine_proof<F>(identity: &[u8; 32], on_progress: F) -> Result<NameProof, GenerateError>
-where
-    F: FnMut(GenerateProgress),
-{
-    mine_proof_with(
-        identity,
-        on_progress,
-        K_BITS,
-        None,
-        Duration::from_millis(100),
-    )
-}
-
+#[cfg(test)]
 fn mine_proof_with<F>(
     identity: &[u8; 32],
-    mut on_progress: F,
+    on_progress: F,
     target_bits: u32,
     attempt_limit: Option<u128>,
     report_interval: Duration,
@@ -360,13 +439,42 @@ fn mine_proof_with<F>(
 where
     F: FnMut(GenerateProgress),
 {
-    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
-    if attempt_limit.is_none() {
-        let workers = std::thread::available_parallelism()
+    mine_proof_with_options(
+        identity,
+        on_progress,
+        target_bits,
+        attempt_limit,
+        report_interval,
+        GenerateOptions::default(),
+    )
+}
+
+#[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+fn configured_workers(options: GenerateOptions) -> usize {
+    let hard_cap = 16.min(NONCES_PER_SEED as usize);
+    match options.max_workers {
+        Some(workers) => workers.clamp(1, hard_cap),
+        None => std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1)
-            .min(16)
-            .min(NONCES_PER_SEED as usize);
+            .min(hard_cap),
+    }
+}
+
+fn mine_proof_with_options<F>(
+    identity: &[u8; 32],
+    mut on_progress: F,
+    target_bits: u32,
+    attempt_limit: Option<u128>,
+    report_interval: Duration,
+    options: GenerateOptions,
+) -> Result<NameProof, GenerateError>
+where
+    F: FnMut(GenerateProgress),
+{
+    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+    if attempt_limit.is_none() {
+        let workers = configured_workers(options);
         if workers > 1 {
             return mine_proof_parallel(
                 identity,
@@ -377,9 +485,11 @@ where
             );
         }
     }
+    let _ = options;
 
     let mut hasher = HashWx::new();
     let challenge = challenge(identity);
+    let pow = PowDigest::new(&challenge);
     let mut timer = progress_timer::Timer::new();
     let mut batch = 0u128;
 
@@ -397,7 +507,7 @@ where
                 return Err(GenerateError::CounterExhausted);
             }
             let hashwx_hash = hasher.hash(within);
-            let digest = pow_digest(&challenge, counter, hashwx_hash);
+            let digest = pow.digest(counter, hashwx_hash);
 
             if leading_zero_bits(&digest) >= target_bits {
                 return Ok(NameProof {
@@ -434,7 +544,7 @@ where
 /// proof as a sequential search.
 #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
 struct MiningWindow {
-    challenge: [u8; 32],
+    pow: PowDigest,
     first_batch: u128,
     functions: Box<[crate::hashwx::HashWxFunction]>,
     target_bits: u32,
@@ -498,7 +608,7 @@ where
                             * NONCES_PER_SEED as u128
                             + u128::from(within);
                         let hash = function.hash(u64::from(within), &mut scratch);
-                        let digest = pow_digest(&window.challenge, counter, hash);
+                        let digest = window.pow.digest(counter, hash);
                         if leading_zero_bits(&digest) >= window.target_bits {
                             window.earliest_winner.fetch_min(task, Ordering::Relaxed);
                             best = Some((counter, hash, digest));
@@ -541,7 +651,7 @@ where
                 (full, full + last_nonce_count)
             };
             let window = Arc::new(MiningWindow {
-                challenge,
+                pow: PowDigest::new(&challenge),
                 first_batch,
                 functions: functions.into_boxed_slice(),
                 target_bits,
@@ -812,6 +922,83 @@ mod tests {
                 assert!(leading_zero_bits(&parallel.digest) >= target_bits);
             }
         }
+    }
+
+    #[test]
+    fn generate_options_control_worker_count() {
+        #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "32"))]
+        {
+            assert_eq!(
+                configured_workers(GenerateOptions {
+                    max_workers: Some(0)
+                }),
+                1
+            );
+            assert_eq!(configured_workers(GenerateOptions::sequential()), 1);
+            assert_eq!(
+                configured_workers(GenerateOptions {
+                    max_workers: Some(2)
+                }),
+                2
+            );
+            assert_eq!(
+                configured_workers(GenerateOptions {
+                    max_workers: Some(100)
+                }),
+                16
+            );
+            let auto = configured_workers(GenerateOptions::default());
+            assert!((1..=16).contains(&auto));
+        }
+
+        let identity = identity_from_input(b"options worker test");
+        for target_bits in [0, 8] {
+            let sequential = mine_proof_with_options(
+                &identity,
+                |_| {},
+                target_bits,
+                None,
+                Duration::ZERO,
+                GenerateOptions::sequential(),
+            )
+            .unwrap();
+            let zero_clamped = mine_proof_with_options(
+                &identity,
+                |_| {},
+                target_bits,
+                None,
+                Duration::ZERO,
+                GenerateOptions {
+                    max_workers: Some(0),
+                },
+            )
+            .unwrap();
+            let parallel = mine_proof_with_options(
+                &identity,
+                |_| {},
+                target_bits,
+                None,
+                Duration::ZERO,
+                GenerateOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(sequential, zero_clamped);
+            assert_eq!(sequential, parallel);
+        }
+    }
+
+    #[test]
+    fn pow_digest_matches_incremental_hasher() {
+        let challenge = [0x5au8; 32];
+        let counter = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128;
+        let hashwx_hash = 0xdead_beef_cafe_babeu64;
+        let expected = blake3_parts(&[
+            b"mns-namegen/pow/hashwx-result/v1",
+            &challenge,
+            &counter.to_be_bytes(),
+            &hashwx_hash.to_be_bytes(),
+        ]);
+        assert_eq!(pow_digest(&challenge, counter, hashwx_hash), expected);
     }
 
     #[test]

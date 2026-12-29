@@ -35,7 +35,11 @@ builds the `mns-namegen` binary.
   upstream revision, or set `HASHWX_SOURCE_DIR` to use a local checkout.
 - `scripts/wasm-smoke.sh` builds and mines a known name under Node's
   WebAssembly runtime.
-- `just test`, `just oracle`, and `just wasm-smoke` wrap these checks.
+- `scripts/bench-hashwx.sh` measures single-thread HashWX, end-to-end mining,
+  parallel worker scaling, and wasm sequential mining throughput (pass
+  `--no-wasm` to skip the wasm build).
+- `just test`, `just oracle`, `just wasm-smoke`, and `just bench` wrap these
+  checks.
 
 Design details:
 
