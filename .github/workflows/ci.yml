@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Test workspace with all features
+        run: cargo test --workspace --all-features
+      - name: Release tests
+        run: cargo test --workspace --all-features --release
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Check wasm library
+        run: cargo check -p mns --target wasm32-unknown-unknown
+      - name: Check wasm library with pair-names
+        run: cargo check -p mns --target wasm32-unknown-unknown --features pair-names
+      - name: wasm smoke test
+        run: mns/scripts/wasm-smoke.sh
+
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Differential check against vendored HashWX C
+        env:
+          HASHWX_ORACLE_SEEDS: "256"
+        run: mns/scripts/verify-hashwx-oracle.sh

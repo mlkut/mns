@@ -29,6 +29,11 @@ hash rate are zero). On native targets, mining uses available CPU cores
 (capped at 16). Use `--release` for practical mining speed. Proof verification
 performs a single HashWX call.
 
+For development, `mns/scripts/verify-hashwx-oracle.sh` (or `just oracle`)
+differentially checks the Rust port against the vendored C oracle in a
+temporary directory, and `mns/scripts/wasm-smoke.sh` (or `just wasm-smoke`)
+builds and mines a known name under Node's WebAssembly runtime.
+
 Run the CLI from the repository:
 
 ```sh

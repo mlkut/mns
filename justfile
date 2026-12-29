@@ -7,3 +7,11 @@ test:
 # Run the CLI
 run text:
     cargo run --release -p mns-cli -- {{ text }}
+
+# Re-check the safe Rust HashWX port against the vendored C oracle
+oracle:
+    mns/scripts/verify-hashwx-oracle.sh
+
+# Build and mine a known name in wasm32 under Node
+wasm-smoke:
+    mns/scripts/wasm-smoke.sh
