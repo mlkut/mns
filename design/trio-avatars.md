@@ -110,8 +110,8 @@ three-word name at a glance.
 The trade-off is cell size. At the same display width, the trio SVG's 370×344
 viewBox (16 px margins plus a 13×12 grid of 26 px cells) makes each cell about
 14% narrower than the pair SVG's 318×318 viewBox (318/370 ≈ 0.86). Keep the
-13×12 grid shape and check the smallest UI size used; below the size where a
-one-cell change is visible, the extra resolution is lost.
+13×12 grid shape and check the smallest UI size used; if that size cannot
+resolve a single cell, the extra resolution is lost.
 
 ## How close avatars can be
 
@@ -127,7 +127,7 @@ bijection, so the random-match probabilities depend on the distance between
 probability 1/2, so the chance it lands within `d` bits of `V` is the binomial
 tail `(C(72,0) + … + C(72,d)) / 2^72`:
 
-| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ HashWX calls to mine one at `K=20` |
+| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ local-generator HashWX calls for one draw at `K=20` |
 |---:|---:|---:|---:|---:|
 | 0 | 0 | `2^-72` | `2^72` (4.7×10²¹) | `2^92` (5.0×10²⁷) |
 | 1 | ~2 | `2^-65.8` | `2^65.8` | `2^85.8` |
@@ -138,9 +138,11 @@ tail `(C(72,0) + … + C(72,d)) / 2^72`:
 | 12 | ~22 | `2^-27.9` | `2^27.9` (~2.5×10⁸) | `2^47.9` (~2.6×10¹⁴) |
 
 The last column uses the local generator's expected `2^20` HashWX calls per
-fresh name. It is the expected *mining* work for a random name to land this
-close in `V`. A chosen `V` can be turned into a valid name with `A^-1` without
-mining, but that name is not textually close to the target; see below.
+fresh name. That is the expected work for `mns-namegen` to produce a random
+name landing this close in `V`, not an attacker cost: valid names can be
+constructed or sampled without HashWX. A chosen `V` can be turned into a valid
+name with `A^-1` at zero mining cost, but that name is not textually close to
+the target; see below.
 
 The extra 24 bits over pair avatars are the main random-sampling upgrade. A
 random 72-bit value is 16.7 million times less likely to match a fixed value
@@ -160,10 +162,11 @@ slightly around these estimates.
 
 ## One-character name edits
 
-Because of the mixing step, all **6,078 feasible one-character edits** to a
-valid name change between **43 and 97** avatar cells, averaging **66.1** of
-132. A valid name one character away therefore gets a clearly different
-picture.
+Exhaustively enumerating every feasible one-character edit across the frozen
+word lists yields **5,862 distinct 72-bit edit deltas** (different edits can
+share a delta). Every one of those deltas changes between **43 and 97** avatar
+cells, averaging **66.1** of 132. A valid name one character away therefore
+gets a clearly different picture.
 
 ### Pair 1 — change one character in the last word
 
@@ -189,14 +192,13 @@ The avatar is a visual fingerprint, not a password or a second secret. It
 gives a quick visual check that the name is the one you expected; it is not a
 proof of ownership.
 
-- **Exact match:** distinct trio names never share an avatar. A random value
-  equals a fixed avatar with probability `2^-72`, or about `2^92` HashWX calls
-  to mine.
-- **Random near-twins:** a value within 5 bits of `V` (about 9 of 132 cells) is
-  expected only after about `2^48` random draws (`2^68` HashWX calls); a
-  12-bit difference (about 22 cells) still needs about `2^28` random draws
-  (`2^48` calls). For comparison, a pair avatar has a ~7-bit neighbour among
-  only ~16.8 million random values.
+- **Exact match:** distinct trio names never share an avatar. A random 72-bit
+  name matches a fixed avatar with probability `2^-72`.
+- **Random near-twins:** a random name lands within 5 bits of `V` (about 9 of
+  132 cells) with probability about `2^-48`; a 12-bit difference (about 22
+  cells) has probability about `2^-28`. For comparison, a pair avatar has a
+  ~7-bit neighbour among only ~16.8 million random values. These are random
+  draw probabilities, not costs for a deliberately constructed name.
 - **One-character name lookalikes:** the mixing matrix guarantees that any
   feasible one-character name edit changes at least 43 avatar cells, so a
   visually similar name gets an obviously different avatar.
@@ -217,8 +219,10 @@ Guaranteeing a minimum visual distance across *all* names would still require
 giving up values or adding a structured code, and is unnecessary for typo
 detection.
 
-For randomly produced names, resistance comes from the `2^72` space plus the
-`2^20`-call mining cost, with no ordinal registration cap — unlike pair names,
-which only use `2^40` of their `2^48` values because of the registration cap.
-The mixing step makes name-lookalikes visually distinct, but the avatar remains
-a visual check rather than a security boundary.
+The `2^72` space limits accidental random collisions, and there is no ordinal
+registration cap — unlike pair names, which only use `2^40` of their `2^48`
+values because of the registration cap. The local generator's `2^20`-call
+mining cost does not add a barrier for an attacker, because any chosen 72-bit
+value encodes directly into a valid name. The mixing step makes name
+lookalikes visually distinct, but the avatar remains a visual check rather
+than a security boundary.

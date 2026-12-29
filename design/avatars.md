@@ -10,21 +10,22 @@ the 72-bit **trio avatar**.
 
 ## How an avatar is made
 
-Every name has a fixed 48-bit internal value (the same permuted value the name
-string is encoded from). The avatar is simply that value drawn on a grid —
-nothing random, nothing stored.
+Every two-word name has a fixed 48-bit internal value (the same permuted value
+the name string is encoded from). The avatar is simply that value drawn on a
+grid — nothing random, nothing stored.
 
-1. **48 bits = 6 columns × 8 rows.** The value is read as 6 source columns of
-   8 pixels each.
-2. **The 6 columns mirror to 11.** Each column is repeated left-to-right, so a
-   pixel near the left edge also lights its mirrored pixel on the right. 6
-   source columns become 11 drawn columns (6·2−1; the centre column is its own
-   mirror).
-3. **A circle silhouette picks which cells the 48 bits fill.** The 11×11 grid
-   is shaped like a rounded disc — 2 cells wide at the very top and bottom,
-   growing to 4, then 5, and the middle row stretches across all 6. Reading
-   the 48 bits row-major over this silhouette gives the pattern; here it is
-   (each `[#]` is a cell the silhouette fills, `[ ]` is outside the avatar):
+1. **48 bits fill 11 source rows.** The source half-grid has rows of
+   `2, 4, 5, 5, 5, 6, 5, 5, 5, 4, 2` cells, summing to 48. Each row runs from
+   its outer edge to the centre column (column 5): the widest rows use columns
+   0–5, while the top and bottom rows use only columns 4–5.
+2. **The 6 source columns mirror to 11.** Each source cell lights its own cell
+   and its mirror across the centre, so the 6 source columns become 11 drawn
+   columns (6·2−1; the centre column is its own mirror).
+3. **The 11-row silhouette shapes which cells the 48 bits fill.** The 11×11
+   grid is a rounded disc — 3 cells wide at the very top and bottom, growing to
+   7, then 9, and the middle row stretches across all 11. Reading the 48 bits
+   row-major over this silhouette gives the pattern; here it is (each `[#]` is
+   a cell the silhouette fills, `[ ]` is outside the avatar):
 
 ```
 [ ][ ][ ][ ][#][#][#][ ][ ][ ][ ]
@@ -41,9 +42,8 @@ nothing random, nothing stored.
 ```
 
    Because the disc is left-right symmetric, the bits only need to describe
-   its left half — each source pixel fills its cell **and** the mirror on the
-   right. (The `[#]`s above are the filled mirrors; the bottom three rows are
-   where the corners of a plain 6×8 block would have been pushed out to.)
+   its left half — each source cell fills its own cell **and** the mirror on
+   the right. The `[#]`s above show the full mirrored silhouette.
 
 Per bit, that means: a bit whose source cell is on the **centre column** turns
 on **1 pixel**; every other bit turns on **2 pixels** (itself + the mirror).

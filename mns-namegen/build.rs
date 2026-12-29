@@ -1,4 +1,11 @@
 fn main() {
+    // The vendored HashWX native JIT/interpreter is not wired up for wasm32;
+    // name generation returns GenerateError::HashWx there instead of building
+    // C code or calling hashwx_exec on the unsupported wasm compiler path.
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        return;
+    }
+
     let root = "vendor/hashwx";
     println!("cargo:rerun-if-changed={root}");
     let mut build = cc::Build::new();

@@ -8,14 +8,14 @@ by a dash, e.g. `mafojefo-logivada`. Three-word names generated locally by
 
 ## What a name looks like
 
-Every name is **17 characters** (two 8-letter words, dash between them). A word
-is built from two 3-letter pieces plus two fixed vowels:
+Every two-word name is **17 characters** (two 8-letter words, dash between
+them). A word is built from two 3-letter pieces plus two fixed vowels:
 
 ```
 prefix + mid-vowel + suffix + end-vowel
 ```
 
-- **prefix** and **suffix** — 3-letter pieces from two fixed lists (above),
+- **prefix** and **suffix** — 3-letter pieces from two fixed lists (below),
 - **mid-vowel** — one of `PREFIX_EXTRA_VOWEL = "iaou"`,
 - **end-vowel** — one of `SUFFIX_EXTRA_VOWEL = "yaou"`.
 

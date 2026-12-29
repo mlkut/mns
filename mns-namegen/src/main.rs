@@ -14,10 +14,12 @@ when no TEXT is given. The input is hashed with BLAKE3 before mining.
 
 When stdout is a terminal, the name is shown beside its terminal avatar.
 When stdout is redirected it receives the plain one-line name; pass --avatar
-to also render the avatar card to stderr.
+to also render the avatar card to stderr. Progress is shown on stderr only
+when stderr is a terminal. With no TEXT and an interactive stdin, this help is
+printed with an error.
 
 Options:
-  -a, --avatar   render the name's avatar in the terminal
+  -a, --avatar   force the avatar card (stderr when stdout is redirected)
   -h, --help     show this help
   --             treat the following argument as TEXT
 
@@ -29,6 +31,23 @@ Examples:
 
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 const BAR_WIDTH: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AvatarOutput {
+    StdoutCard,
+    StderrCard,
+    None,
+}
+
+fn avatar_output(stdout_is_tty: bool, avatar_requested: bool) -> AvatarOutput {
+    if stdout_is_tty {
+        AvatarOutput::StdoutCard
+    } else if avatar_requested {
+        AvatarOutput::StderrCard
+    } else {
+        AvatarOutput::None
+    }
+}
 
 fn main() {
     let mut show_avatar = false;
@@ -92,13 +111,13 @@ fn main() {
         }
     };
 
-    let interactive = io::stderr().is_terminal();
-    let show_avatar = show_avatar || interactive;
-    if interactive {
+    let progress_enabled = io::stderr().is_terminal();
+    let avatar_destination = avatar_output(io::stdout().is_terminal(), show_avatar);
+    if progress_enabled {
         eprintln!("Searching for a three-word name (expected ~1,048,576 HashWX calls)...");
     }
 
-    let result = if interactive {
+    let result = if progress_enabled {
         let mut frame = 0usize;
         let result = generate_name_with_progress(&input, |progress| {
             draw_progress(progress, frame);
@@ -111,26 +130,24 @@ fn main() {
     };
 
     match result {
-        Ok(name) => {
-            if show_avatar && io::stdout().is_terminal() {
-                match render_terminal_card(&name) {
-                    Ok(card) => println!("\n{card}\n"),
-                    Err(error) => {
-                        println!("{name}");
-                        eprintln!("warning: could not render avatar: {error}");
-                    }
+        Ok(name) => match avatar_destination {
+            AvatarOutput::StdoutCard => match render_terminal_card(&name) {
+                Ok(card) => println!("\n{card}\n"),
+                Err(error) => {
+                    println!("{name}");
+                    eprintln!("warning: could not render avatar: {error}");
                 }
-            } else {
+            },
+            AvatarOutput::StderrCard => {
                 println!("{name}");
                 let _ = io::stdout().flush();
-                if show_avatar {
-                    match render_terminal_card(&name) {
-                        Ok(card) => eprintln!("\n{card}\n"),
-                        Err(error) => eprintln!("warning: could not render avatar: {error}"),
-                    }
+                match render_terminal_card(&name) {
+                    Ok(card) => eprintln!("\n{card}\n"),
+                    Err(error) => eprintln!("warning: could not render avatar: {error}"),
                 }
             }
-        }
+            AvatarOutput::None => println!("{name}"),
+        },
         Err(error) => {
             eprintln!("error: {error}");
             std::process::exit(1);
@@ -207,6 +224,14 @@ fn format_rate(rate: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_output_follows_stdout_and_explicit_request() {
+        assert_eq!(avatar_output(false, false), AvatarOutput::None);
+        assert_eq!(avatar_output(false, true), AvatarOutput::StderrCard);
+        assert_eq!(avatar_output(true, false), AvatarOutput::StdoutCard);
+        assert_eq!(avatar_output(true, true), AvatarOutput::StdoutCard);
+    }
 
     #[test]
     fn terminal_card_places_the_name_beside_the_avatar() {

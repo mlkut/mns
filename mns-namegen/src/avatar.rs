@@ -167,8 +167,8 @@ fn mix_value(value: u128) -> u128 {
     mixed
 }
 
-/// Renders the name as a 13×12 mirrored pixel-grid SVG, like
-/// [`mns::Name::render_avatar_svg`] does for a two-word name.
+/// Renders the name as a 13×12 mirrored pixel-grid SVG using `currentColor`,
+/// like [`mns::Name::render_avatar_svg`] does for a two-word name.
 pub fn render_avatar_svg(name: &str) -> Result<String, AvatarError> {
     render_avatar_svg_with_color(name, "currentColor")
 }
@@ -393,6 +393,77 @@ mod tests {
         let base = avatar_value("bowulusy-buhopafy-pufisuzy").unwrap();
         let typo = avatar_value("bowulusa-buhopafy-pufisuzy").unwrap();
         assert_eq!(changed_cells(base, typo), 65);
+    }
+
+    fn piece_edit_deltas(pieces: &[&str; 1024]) -> std::collections::BTreeSet<u32> {
+        use std::collections::{BTreeSet, HashMap};
+
+        let index: HashMap<&str, u32> = pieces
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| (*piece, i as u32))
+            .collect();
+        let mut deltas = BTreeSet::new();
+        for (original_index, piece) in pieces.iter().enumerate() {
+            let original = piece.as_bytes();
+            for position in 0..3 {
+                let alphabet: &[u8] = if position == 1 {
+                    b"aeiou"
+                } else {
+                    b"bdfghjklmnprstvwz"
+                };
+                for &letter in alphabet {
+                    if letter == original[position] {
+                        continue;
+                    }
+                    let mut mutated = original.to_vec();
+                    mutated[position] = letter;
+                    let mutated = std::str::from_utf8(&mutated).unwrap();
+                    if let Some(&other_index) = index.get(mutated) {
+                        deltas.insert(original_index as u32 ^ other_index);
+                    }
+                }
+            }
+        }
+        deltas
+    }
+
+    #[test]
+    fn every_feasible_one_character_edit_meets_the_documented_bounds() {
+        use std::collections::BTreeSet;
+
+        let prefix_deltas = piece_edit_deltas(&PREFIXES);
+        let suffix_deltas = piece_edit_deltas(&SUFFIXES);
+        let mut deltas = BTreeSet::new();
+        for shift in [48u32, 24, 0] {
+            for &delta in &prefix_deltas {
+                deltas.insert(u128::from(delta) << (shift + 14));
+            }
+            for &delta in &suffix_deltas {
+                deltas.insert(u128::from(delta) << (shift + 2));
+            }
+            for delta in [1u128, 2, 3] {
+                deltas.insert(delta << (shift + 12));
+                deltas.insert(delta << shift);
+            }
+        }
+        assert_eq!(deltas.len(), 5_862);
+
+        let mut min_bits = u32::MAX;
+        let mut max_bits = 0;
+        let mut min_cells = usize::MAX;
+        let mut max_cells = 0;
+        for delta in deltas {
+            let mixed = mix_value(delta);
+            let bits = mixed.count_ones();
+            let cells = lit_cells(mixed).iter().flatten().filter(|&&on| on).count();
+            min_bits = min_bits.min(bits);
+            max_bits = max_bits.max(bits);
+            min_cells = min_cells.min(cells);
+            max_cells = max_cells.max(cells);
+        }
+        assert_eq!((min_bits, max_bits), (24, 52));
+        assert_eq!((min_cells, max_cells), (43, 97));
     }
 
     #[test]

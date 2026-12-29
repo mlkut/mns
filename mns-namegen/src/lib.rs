@@ -1,14 +1,19 @@
 //! Generate a 3-word MNS name from arbitrary input bytes.
 //!
-//! [`generate_name`] hashes the input with BLAKE3, finds a HashWX proof with
-//! `K = 20` leading zero bits, and encodes the first 72 bits of the proof
-//! digest as three MNS words. Two-word aliases are not handled here; they
-//! remain on the existing rate-limited MNS blockchain path.
+//! [`generate_name`] hashes the input with BLAKE3 and searches for a HashWX
+//! proof: each attempt evaluates the seeded HashWX function and hashes the
+//! challenge, counter, and result with BLAKE3. A proof succeeds when that
+//! digest has `K = 20` leading zero bits. The name is the first 72 bits of a
+//! domain-separated BLAKE3 hash of the winning proof digest, encoded as three
+//! MNS words. Two-word names are not handled here; they remain on the existing
+//! rate-limited MNS blockchain path.
 
 pub mod avatar;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::c_void;
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
@@ -23,7 +28,9 @@ const NONCES_PER_SEED: u64 = 463;
 const WORD_COUNT: u8 = 3;
 const K_BITS: u32 = 20;
 
+#[cfg(not(target_arch = "wasm32"))]
 const INTERPRETED_MODE: i32 = 0;
+#[cfg(not(target_arch = "wasm32"))]
 const COMPILED_MODE: i32 = 1;
 
 /// Error returned when a name cannot be generated.
@@ -53,7 +60,9 @@ pub struct GenerateProgress {
     pub attempts: u128,
     /// Expected calls for a successful search: `2^20`.
     pub expected_attempts: u128,
+    /// Time elapsed since the search began.
     pub elapsed: Duration,
+    /// Average hash attempts completed per second so far.
     pub hashes_per_sec: f64,
 }
 
@@ -78,6 +87,7 @@ where
 // HashWX FFI
 // ---------------------------------------------------------------------------
 
+#[cfg(not(target_arch = "wasm32"))]
 unsafe extern "C" {
     fn hashwx_alloc(mode: i32) -> *mut c_void;
     fn hashwx_make(context: *mut c_void, seed: *const u8);
@@ -87,17 +97,20 @@ unsafe extern "C" {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HashWxError {
+    #[cfg(not(target_arch = "wasm32"))]
     Allocation,
     CompilationUnavailable,
 }
 
 /// One HashWX context. Create one per thread; it is deliberately not `Send` or
 /// `Sync`, matching upstream's per-thread native context model.
+#[cfg(not(target_arch = "wasm32"))]
 struct HashWx {
     context: NonNull<c_void>,
     seeded: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HashWx {
     /// Prefer the native JIT compiler, then fall back to the interpreter.
     fn new() -> Result<Self, HashWxError> {
@@ -135,11 +148,35 @@ impl HashWx {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for HashWx {
     fn drop(&mut self) {
         // SAFETY: this is the sole owner and the pointer came from
         // hashwx_alloc.
         unsafe { hashwx_free(self.context.as_ptr()) };
+    }
+}
+
+/// wasm32 builds skip the native HashWX C library; generation reports a
+/// clean `HashWx` error instead of running an unsupported compiler path.
+#[cfg(target_arch = "wasm32")]
+struct HashWx;
+
+#[cfg(target_arch = "wasm32")]
+impl HashWx {
+    fn new() -> Result<Self, HashWxError> {
+        Err(HashWxError::CompilationUnavailable)
+    }
+
+    #[allow(dead_code)]
+    fn with_mode(_mode: i32) -> Result<Self, HashWxError> {
+        Err(HashWxError::CompilationUnavailable)
+    }
+
+    fn set_seed(&mut self, _seed: &[u8; 32]) {}
+
+    fn hash(&self, _input: u64) -> u64 {
+        unreachable!("HashWX is unavailable on wasm32")
     }
 }
 
@@ -258,12 +295,29 @@ fn verify_proof(identity: &[u8; 32], proof: &Proof) -> bool {
     raw == proof.hashwx_hash && digest == proof.digest
 }
 
-fn mine_proof<F>(identity: &[u8; 32], mut on_progress: F) -> Result<Proof, GenerateError>
+fn mine_proof<F>(identity: &[u8; 32], on_progress: F) -> Result<Proof, GenerateError>
 where
     F: FnMut(GenerateProgress),
 {
-    const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+    mine_proof_with(
+        identity,
+        on_progress,
+        K_BITS,
+        None,
+        Duration::from_millis(100),
+    )
+}
 
+fn mine_proof_with<F>(
+    identity: &[u8; 32],
+    mut on_progress: F,
+    target_bits: u32,
+    attempt_limit: Option<u128>,
+    report_interval: Duration,
+) -> Result<Proof, GenerateError>
+where
+    F: FnMut(GenerateProgress),
+{
     let mut hasher = HashWx::new().map_err(|_| GenerateError::HashWx)?;
     let challenge = challenge(identity);
     let max_batch = (u128::MAX - (NONCES_PER_SEED as u128 - 1)) / NONCES_PER_SEED as u128;
@@ -281,10 +335,13 @@ where
         let batch_start = batch * NONCES_PER_SEED as u128;
         for within in 0..NONCES_PER_SEED {
             let counter = batch_start + within as u128;
+            if attempt_limit.is_some_and(|limit| counter >= limit) {
+                return Err(GenerateError::CounterExhausted);
+            }
             let hashwx_hash = hasher.hash(within);
             let digest = pow_digest(&challenge, counter, hashwx_hash);
 
-            if leading_zero_bits(&digest) >= K_BITS {
+            if leading_zero_bits(&digest) >= target_bits {
                 return Ok(Proof {
                     counter,
                     hashwx_hash,
@@ -292,16 +349,17 @@ where
                 });
             }
 
-            if last_report.elapsed() >= REPORT_INTERVAL {
-                let elapsed = start.elapsed().max(Duration::from_nanos(1));
-                let attempts = counter + 1;
-                on_progress(GenerateProgress {
-                    attempts,
-                    expected_attempts: 1u128 << K_BITS,
-                    elapsed,
-                    hashes_per_sec: attempts as f64 / elapsed.as_secs_f64(),
-                });
-                last_report = Instant::now();
+            if last_report.elapsed() >= report_interval {
+                if let Some(attempts) = counter.checked_add(1) {
+                    let elapsed = start.elapsed().max(Duration::from_nanos(1));
+                    on_progress(GenerateProgress {
+                        attempts,
+                        expected_attempts: 1u128.checked_shl(target_bits).unwrap_or(u128::MAX),
+                        elapsed,
+                        hashes_per_sec: attempts as f64 / elapsed.as_secs_f64(),
+                    });
+                    last_report = Instant::now();
+                }
             }
         }
 
@@ -317,12 +375,14 @@ mod tests {
 
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn seed_from_text(text: &[u8]) -> [u8; 32] {
         let mut seed = [0u8; 32];
         seed[..text.len()].copy_from_slice(text);
         seed
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hashwx_upstream_vectors_agree_in_both_modes() {
         let seed1 = seed_from_text(b"This is a test seed for hashwx");
@@ -424,6 +484,41 @@ mod tests {
         let mut wrong_counter = proof.clone();
         wrong_counter.counter += 1;
         assert!(!verify_proof(&identity, &wrong_counter));
+    }
+
+    #[test]
+    fn mining_helper_reports_progress_and_honours_attempt_limit() {
+        let identity = identity_from_input(b"mining helper");
+        let challenge = challenge(&identity);
+
+        let proof = mine_proof_with(
+            &identity,
+            |_| panic!("unexpected progress on immediate success"),
+            0,
+            Some(1),
+            Duration::ZERO,
+        )
+        .unwrap();
+        assert_eq!(proof.counter, 0);
+        assert_eq!(proof.digest, pow_digest(&challenge, 0, proof.hashwx_hash));
+
+        let mut reports = Vec::new();
+        let error = mine_proof_with(
+            &identity,
+            |progress| reports.push(progress),
+            72,
+            Some(3),
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert_eq!(error, GenerateError::CounterExhausted);
+        assert_eq!(reports.len(), 3);
+        assert_eq!(
+            reports.iter().map(|p| p.attempts).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(reports.iter().all(|p| p.elapsed > Duration::ZERO));
+        assert!(reports.iter().all(|p| p.hashes_per_sec.is_finite()));
     }
 
     #[test]
