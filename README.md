@@ -21,6 +21,9 @@ external timestamp such as OpenTimestamps or a registry.
 cargo run --release -p mns-cli -- "hello world"
 ```
 
+Always run the miner with `--release`. Debug builds are many times slower, so a
+K=24 search that takes seconds in release mode can take minutes in debug mode.
+
 The [`mns`](mns/README.md) crate is the library. The CLI is a separate
 unpublished crate, [`mns-cli`](mns-cli/README.md) (`publish = false`), which
 builds the `mns-namegen` binary.
@@ -33,7 +36,7 @@ builds the `mns-namegen` binary.
   `74b567a31276a4c5d7cb232a5b7639467f49f961`; pass another commit, branch, or
   tag as the first argument (or set `HASHWX_UPSTREAM_REF`) to test a different
   upstream revision, or set `HASHWX_SOURCE_DIR` to use a local checkout.
-- `scripts/wasm-smoke.sh` builds and mines a known name under Node's
+- `scripts/wasm-smoke.sh` builds and verifies a known proof under Node's
   WebAssembly runtime.
 - `scripts/bench-hashwx.sh` measures single-thread HashWX, end-to-end mining,
   parallel worker scaling, and wasm sequential mining throughput (pass

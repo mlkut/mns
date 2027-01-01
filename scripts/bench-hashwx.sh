@@ -95,7 +95,7 @@ fn bench_mining() {
         let (name, proof) =
             generate_name_with_proof_and_options(input, options).expect("mining failed");
         let elapsed = start.elapsed();
-        assert_eq!(name, "ravazajo-rorutuny-kuhitupy");
+        assert_eq!(name, "makihiky-gotugiwa-vetajiho");
         let attempts = proof.counter + 1;
         println!(
             "mining {label}: {:.3} s, {} attempts, {:.0} attempts/s",
@@ -157,7 +157,7 @@ cat > "$wasm_dir/src/lib.rs" <<'RS_EOF'
 #[unsafe(no_mangle)]
 pub extern "C" fn bench_wasm() -> u64 {
     match mns::generate_name_with_proof(b"hello") {
-        Ok((name, proof)) if name == "ravazajo-rorutuny-kuhitupy" => proof.counter as u64 + 1,
+        Ok((name, proof)) if name == "makihiky-gotugiwa-vetajiho" => proof.counter as u64 + 1,
         _ => 0,
     }
 }

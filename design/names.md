@@ -31,7 +31,7 @@ closes cleanly.
 ### How a three-word name is generated
 
 The crate hashes arbitrary input bytes (a document) with BLAKE3, mines a
-HashWX proof whose domain-separated BLAKE3 digest has `K=20` leading zero bits,
+HashWX proof whose domain-separated BLAKE3 digest has `K=24` leading zero bits,
 and derives the 72-bit name as the first 72 bits of a domain-separated BLAKE3
 hash of the winning proof digest. The name is then split into three 24-bit
 words.
@@ -43,7 +43,7 @@ which is cheap compared with mining. (`generate_name` returns only the name;
 `generate_name_with_proof` also returns the proof.)
 
 - The same input always produces the same three-word name.
-- Mining takes about `2^20` HashWX calls on average; verification needs one.
+- Mining takes about `2^24` HashWX calls on average; verification needs one.
 - There is no ordinal registration cap and no `2^40` limit: every 72-bit value
   is a valid three-word string, so all **`2^72` ≈ 4.7×10²¹** values are
   available.
@@ -75,9 +75,9 @@ that document and nonce, not who mined it first. Ordering/ownership still needs
 an external first-publication mechanism such as OpenTimestamps or a registry.
 
 In this proof-bound mode the PoW is a real practical rate limit: a fresh bound
-name costs about `2^20` HashWX calls, binding a *different* document/key to an
-existing exact 72-bit name costs about `2^92` attempts, and reaching any of `M`
-acceptable lookalikes or avatars costs roughly `2^20 · 2^72 / M` attempts.
+name costs about `2^24` HashWX calls, binding a *different* document/key to an
+existing exact 72-bit name costs about `2^96` attempts, and reaching any of `M`
+acceptable lookalikes or avatars costs roughly `2^24 · 2^72 / M` attempts.
 ASICs can lower the constant, which is why this is practical deterrence rather
 than a mathematical guarantee; timestamping establishes order independently.
 See [avatars.md](./avatars.md) for the avatar-closeness costs.

@@ -9,4 +9,5 @@ cargo run --release -p mns-cli -- "hello"
 cargo run --release -p mns-cli -- --words 2 --ordinal 42
 ```
 
+Use `--release` for practical mining speed; debug builds are many times slower.
 Run `cargo run --release -p mns-cli -- --help` for all options.

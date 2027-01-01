@@ -12,7 +12,7 @@ name draws 48 bits and a default three-word name draws 72 bits.
 
 Three-word names are the default scheme: there is no `2^40` ordinal cap, every
 72-bit value is a valid three-word string, and mining a fresh name takes about
-`2^20` HashWX calls.
+`2^24` HashWX calls.
 
 The Rust implementation and SVG/terminal renderers live in
 [`mns/src/avatar.rs`](../mns/src/avatar.rs).
@@ -128,17 +128,17 @@ bijection, so the random-match probabilities depend on the distance between
 probability 1/2, so the chance it lands within `d` bits of `V` is the binomial
 tail `(C(72,0) + … + C(72,d)) / 2^72`:
 
-| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ HashWX calls for one proof-bound draw at `K=20` |
+| at most `d` bits apart in `V` | typical changed cells | chance per random value | random values per match | ≈ HashWX calls for one proof-bound draw at `K=24` |
 |---:|---:|---:|---:|---:|
-| 0 | 0 | `2^-72` | `2^72` (4.7×10²¹) | `2^92` (5.0×10²⁷) |
-| 1 | ~2 | `2^-65.8` | `2^65.8` | `2^85.8` |
-| 3 | ~5.5 | `2^-56.1` | `2^56.1` | `2^76.1` |
-| 5 | ~9 | `2^-48.1` | `2^48.1` (~3.1×10¹⁴) | `2^68.1` (~3.3×10²⁰) |
-| 8 | ~15 | `2^-38.3` | `2^38.3` (~3.5×10¹¹) | `2^58.3` (~3.6×10¹⁷) |
-| 10 | ~18 | `2^-32.8` | `2^32.8` (~7.4×10⁹) | `2^52.8` (~7.8×10¹⁵) |
-| 12 | ~22 | `2^-27.9` | `2^27.9` (~2.5×10⁸) | `2^47.9` (~2.6×10¹⁴) |
+| 0 | 0 | `2^-72` | `2^72` (4.7×10²¹) | `2^96` (7.9×10²⁸) |
+| 1 | ~2 | `2^-65.8` | `2^65.8` | `2^89.8` |
+| 3 | ~5.5 | `2^-56.1` | `2^56.1` | `2^80.1` |
+| 5 | ~9 | `2^-48.1` | `2^48.1` (~3.1×10¹⁴) | `2^72.1` (~5.1×10²¹) |
+| 8 | ~15 | `2^-38.3` | `2^38.3` (~3.5×10¹¹) | `2^62.3` (~5.7×10¹⁸) |
+| 10 | ~18 | `2^-32.8` | `2^32.8` (~7.4×10⁹) | `2^56.8` (~1.3×10¹⁷) |
+| 12 | ~22 | `2^-27.9` | `2^27.9` (~2.5×10⁸) | `2^51.9` (~4.2×10¹⁵) |
 
-The last column uses the expected `2^20` HashWX calls per fresh name. In
+The last column uses the expected `2^24` HashWX calls per fresh name. In
 **proof-bound mode** (see [names.md](./names.md)) this is the attacker cost to
 obtain a valid name bound to a document that lands this close in `V`: each
 candidate must satisfy the proof before the verifier accepts it. Without proof
@@ -201,7 +201,7 @@ proof of ownership.
   cells) has probability about `2^-28`. For comparison, a pair avatar has a
   ~7-bit neighbour among only ~16.8 million random values. These are random
   draw probabilities; in bare-name mode a deliberately constructed name
-  bypasses them, while in proof-bound mode each draw also costs about `2^20`
+  bypasses them, while in proof-bound mode each draw also costs about `2^24`
   HashWX calls (the last column of the table above).
 - **One-character name lookalikes:** the mixing matrix guarantees that any
   feasible one-character name edit changes at least 43 avatar cells, so a
@@ -227,7 +227,7 @@ detection.
 
 The `2^72` space limits accidental random collisions, and there is no ordinal
 cap — unlike the optional pair extension, which only uses `2^40` of its `2^48`
-values through the ordinal codec. The `2^20`-call mining cost adds no barrier
+values through the ordinal codec. The `2^24`-call mining cost adds no barrier
 for bare names, because any chosen 72-bit value encodes directly into a valid
 name; for proof-bound names it makes targeting a fixed name/avatar expensive
 (see the table above). The mixing step makes name lookalikes visually

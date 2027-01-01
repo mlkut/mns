@@ -198,7 +198,7 @@ fn main() {
             let input = read_input(options.positionals);
             let progress_enabled = io::stderr().is_terminal();
             if progress_enabled {
-                eprintln!("Searching for a three-word name (expected ~1,048,576 HashWX calls)...");
+                eprintln!("Searching for a three-word name (expected ~16,777,216 HashWX calls)...");
             }
 
             let started = Instant::now();

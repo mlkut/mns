@@ -3,7 +3,7 @@
 //! Three-word names are the default scheme. [`generate_name`] hashes arbitrary
 //! input with BLAKE3 and searches for a HashWX proof: each attempt evaluates
 //! the seeded HashWX function and hashes the challenge, counter, and result
-//! with BLAKE3. A proof succeeds when that digest has `K = 20` leading zero
+//! with BLAKE3. A proof succeeds when that digest has `K = 24` leading zero
 //! bits. The name is the first 72 bits of a domain-separated BLAKE3 hash of the
 //! winning proof digest, encoded as three MNS words.
 //!
@@ -38,7 +38,7 @@ pub use pair::PairName;
 
 const NONCES_PER_SEED: u64 = 463;
 const WORD_COUNT: u8 = 3;
-const K_BITS: u32 = 20;
+const K_BITS: u32 = 24;
 const MAX_BATCH: u128 = u128::MAX / NONCES_PER_SEED as u128;
 
 fn batch_nonce_count(batch: u128) -> u64 {
@@ -145,7 +145,7 @@ impl std::error::Error for GenerateError {}
 pub struct GenerateProgress {
     /// HashWX calls completed so far.
     pub attempts: u128,
-    /// Expected calls for a successful search: `2^20`.
+    /// Expected calls for a successful search: `2^24`.
     pub expected_attempts: u128,
     /// Time elapsed since the search began.
     pub elapsed: Duration,
@@ -182,7 +182,7 @@ impl GenerateOptions {
 
 /// Generate a deterministic 3-word MNS name from arbitrary input bytes.
 ///
-/// The input is hashed with BLAKE3. The expected work is `2^20` HashWX calls.
+/// The input is hashed with BLAKE3. The expected work is `2^24` HashWX calls.
 pub fn generate_name(input: &[u8]) -> Result<String, GenerateError> {
     generate_name_with_options(input, GenerateOptions::default())
 }
@@ -256,16 +256,16 @@ where
 /// A proof that a three-word name was derived from an input document.
 ///
 /// The `counter` is the search nonce. Given the original `input` bytes, a
-/// verifier recomputes the HashWX call for that counter, checks the `K = 20`
+/// verifier recomputes the HashWX call for that counter, checks the `K = 24`
 /// leading-zero-bits target, and derives the name. Verification is cheap
-/// compared with mining: it needs one HashWX call rather than about `2^20`.
+/// compared with mining: it needs one HashWX call rather than about `2^24`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NameProof {
     /// The 128-bit search counter (nonce) that succeeded.
     pub counter: u128,
     /// The HashWX result computed for `counter` (also recomputed by verifiers).
     pub hashwx_hash: u64,
-    /// The BLAKE3 proof digest with at least `K = 20` leading zero bits.
+    /// The BLAKE3 proof digest with at least `K = 24` leading zero bits.
     pub digest: [u8; 32],
 }
 
@@ -287,7 +287,7 @@ impl std::error::Error for VerifyError {}
 /// Verify that `proof` is a valid derivation from `input`, and return the name.
 ///
 /// Recomputes the single HashWX call identified by `proof.counter` (and checks
-/// that the proof digest still has `K = 20` leading zero bits), then derives the
+/// that the proof digest still has `K = 24` leading zero bits), then derives the
 /// canonical three-word name. Anyone can replay a valid proof; it shows the
 /// name belongs to the input document, not who published it first.
 pub fn verify_name_proof(input: &[u8], proof: &NameProof) -> Result<String, VerifyError> {
@@ -774,9 +774,9 @@ mod tests {
     }
 
     #[test]
-    fn protocol_uses_three_words_and_twenty_work_bits() {
+    fn protocol_uses_three_words_and_twenty_four_work_bits() {
         assert_eq!(WORD_COUNT, 3);
-        assert_eq!(K_BITS, 20);
+        assert_eq!(K_BITS, 24);
         assert_eq!(WORD_COUNT as u32 * 24, 72);
     }
 
@@ -790,25 +790,25 @@ mod tests {
         );
 
         let proof = NameProof {
-            counter: 1_768_339,
-            hashwx_hash: 0xbf4d_5ac2_ebbb_828d,
+            counter: 7_162_726,
+            hashwx_hash: 0x37b1_8224_c133_f658,
             digest: bytes_from_hex(
-                "00000ab2038513f5ef1b5d4874eb3a46b42e4ca65ef96a426f8318433e9951b1",
+                "0000000a07315086a12904a489abfe3cc8dc323e57e5d3c6104a465f84aac4c0",
             ),
         };
         assert!(leading_zero_bits(&proof.digest) >= K_BITS);
         assert!(verify_proof(&identity, &proof));
-        assert_eq!(name_for_proof(&proof), "bowulusy-buhopafy-pufisuzy");
+        assert_eq!(name_for_proof(&proof), "rilujalo-mokamoby-ranahala");
         assert_eq!(
             verify_name_proof(input, &proof),
-            Ok("bowulusy-buhopafy-pufisuzy".to_string())
+            Ok("rilujalo-mokamoby-ranahala".to_string())
         );
         assert_eq!(
             verify_name_proof(b"other input", &proof),
             Err(VerifyError::InvalidProof)
         );
         let mut bad_digest =
-            bytes_from_hex("00000ab2038513f5ef1b5d4874eb3a46b42e4ca65ef96a426f8318433e9951b1");
+            bytes_from_hex("0000000a07315086a12904a489abfe3cc8dc323e57e5d3c6104a465f84aac4c0");
         bad_digest[31] ^= 1;
         assert_eq!(
             verify_name_proof(
@@ -887,7 +887,7 @@ mod tests {
 
         // A counter whose batch is far above u64::MAX must recompute through
         // the full HashWX/BLAKE3 path. Verification then only fails because
-        // this arbitrary counter does not happen to meet the K=20 target.
+        // this arbitrary counter does not happen to meet the K=24 target.
         let identity = identity_from_input(b"high counter");
         let counter = 1u128 << 100;
         let (hashwx_hash, digest) = recompute_counter(&identity, counter);

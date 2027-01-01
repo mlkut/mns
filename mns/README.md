@@ -3,7 +3,7 @@
 Generate and render offline MNS names and avatars.
 
 Three-word names are the default. The library hashes arbitrary input with
-BLAKE3, mines a HashWX proof whose domain-separated BLAKE3 digest has `K=20`
+BLAKE3, mines a HashWX proof whose domain-separated BLAKE3 digest has `K=24`
 leading zero bits, and derives a deterministic 72-bit three-word name from the
 winning proof. `generate_name_with_proof` also returns the `NameProof` (counter,
 HashWX result, and digest) so anyone can verify the name is bound to the input
@@ -26,7 +26,8 @@ code, and HashWX uses no JIT or executable-memory allocation. `wasm32` builds
 and verifies proofs; mining also works there single-threaded, but progress
 timing is unavailable on `wasm32-unknown-unknown` (reported elapsed time and
 hash rate are zero). On native targets, mining uses available CPU cores
-(capped at 16). Use `--release` for practical mining speed. Proof verification
+(capped at 16). Use `--release` for practical mining speed. Debug builds are
+many times slower and make a K=24 search take far longer. Proof verification
 performs a single HashWX call.
 
 Run the CLI from the repository:
@@ -141,7 +142,7 @@ let name = generate_name_with_progress(b"hello", |progress| {
 - Avatar: 13×12 mirrored disc from the mixed 72-bit value `V = A·W`.
 - Mining: HashWX functions rotate every 463 counters. Each attempt computes
   `digest = BLAKE3("mns-namegen/pow/hashwx-result/v1" || challenge || counter || hashwx_result)`;
-  success is 20 leading zero bits in `digest` (expected `2^20` HashWX calls).
+  success is 24 leading zero bits in `digest` (expected `2^24` HashWX calls).
 - Proof: the 128-bit `counter` is the nonce; `NameProof { counter, hashwx_hash,
   digest }` can be verified with `verify_name_proof(input, &proof)`, which
   recomputes one HashWX call and checks the derived name.
